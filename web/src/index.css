@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+:root {
+  --app-font-size: 17px;
+}
+
+html {
+  font-size: var(--app-font-size);
+}
+
 * {
   box-sizing: border-box;
 }

@@ -77,11 +77,21 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [newListOpen, setNewListOpen] = useState(false);
   const [newListName, setNewListName] = useState('');
-  const [toast, setToast] = useState<string | null>(null);
+  const [fontSize, setFontSize] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('cloudtodo_font_size'));
+    return [15, 17, 19, 21].includes(saved) ? saved : 17;
+  });
+  const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+  useEffect(() => {
+    document.documentElement.style.setProperty('--app-font-size', `${fontSize}px`);
+    localStorage.setItem('cloudtodo_font_size', String(fontSize));
+  }, [fontSize]);
+
+  const showToast = useCallback((msg: string, onUndo?: () => void) => {
+    const item = { msg, onUndo };
+    setToast(item);
+    window.setTimeout(() => setToast((cur) => (cur === item ? null : cur)), onUndo ? 5500 : 2800);
   }, []);
 
   // Verify existing session token on load
@@ -399,7 +409,26 @@ export default function App() {
           </div>
         </div>
 
-        <div className="pt-3 border-t border-slate-200 space-y-1.5">
+        <div className="pt-3 border-t border-slate-200 space-y-2">
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white border border-slate-200">
+            <span className="text-xs font-medium text-slate-500">字号</span>
+            <div className="flex items-center gap-1">
+              {([15, 17, 19, 21] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => setFontSize(sz)}
+                  className={`px-2 py-0.5 rounded-lg text-xs font-semibold transition ${
+                    fontSize === sz
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {sz === 15 ? '小' : sz === 17 ? '中' : sz === 19 ? '大' : '特'}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
             onClick={() => setNewListOpen(true)}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 transition"
@@ -681,8 +710,21 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl">
-          {toast}
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-3">
+          <span>{toast.msg}</span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.onUndo;
+                setToast(null);
+                fn?.();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold transition"
+            >
+              撤回
+            </button>
+          )}
         </div>
       )}
     </div>
