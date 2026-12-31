@@ -14,6 +14,7 @@ export type ListGroup = {
   name: string;
   is_collapsed: number;
   sort_order: number;
+  updated_at?: number;
 };
 
 export type TodoList = {
@@ -31,6 +32,7 @@ export type TodoList = {
   my_role?: 'owner' | 'member';
   member_count?: number;
   pending_count?: number;
+  updated_at?: number;
 };
 
 export type TaskStep = {
@@ -39,6 +41,7 @@ export type TaskStep = {
   title: string;
   is_completed: number;
   sort_order: number;
+  updated_at?: number;
 };
 
 export type TaskItem = {
@@ -60,6 +63,7 @@ export type TaskItem = {
   reminder_at: number | null;
   recurrence_rule: RecurrenceRule;
   created_at?: number;
+  updated_at?: number;
   effective_my_day_date?: string | null;
   steps: TaskStep[];
 };

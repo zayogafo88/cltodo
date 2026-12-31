@@ -120,6 +120,9 @@ interface ListDao {
     @Query("SELECT * FROM lists ORDER BY isDefault DESC, name ASC")
     suspend fun getAllSnapshot(): List<ListEntity>
 
+    @Query("SELECT * FROM lists WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ListEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: ListEntity)
 
@@ -147,6 +150,9 @@ interface ListGroupDao {
     @Query("SELECT * FROM list_groups ORDER BY sortOrder ASC, updatedAt ASC")
     suspend fun getAllSnapshot(): List<ListGroupEntity>
 
+    @Query("SELECT * FROM list_groups WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ListGroupEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(group: ListGroupEntity)
 
@@ -164,6 +170,9 @@ interface ListGroupDao {
 interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC")
     fun observeAll(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC")
+    suspend fun getAllSnapshot(): List<TaskEntity>
 
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TaskEntity?
@@ -195,6 +204,9 @@ interface TaskDao {
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("DELETE FROM tasks WHERE listId = :listId")
+    suspend fun deleteByListId(listId: String)
+
     @Query("DELETE FROM tasks")
     suspend fun clearAll()
 }
@@ -204,11 +216,23 @@ interface PendingOpDao {
     @Query("SELECT * FROM pending_ops ORDER BY id ASC")
     suspend fun getAll(): List<PendingOpEntity>
 
+    @Query("SELECT * FROM pending_ops WHERE id > :afterId ORDER BY id ASC")
+    suspend fun getAfter(afterId: Long): List<PendingOpEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_ops")
+    fun observeCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(op: PendingOpEntity)
 
     @Query("DELETE FROM pending_ops WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM pending_ops WHERE id <= :maxId")
+    suspend fun deleteUpTo(maxId: Long)
+
+    @Query("DELETE FROM pending_ops WHERE opType = :opType AND entityId = :entityId")
+    suspend fun deleteMatching(opType: String, entityId: String)
 
     @Query("DELETE FROM pending_ops WHERE entityId = :entityId")
     suspend fun deleteForEntity(entityId: String)

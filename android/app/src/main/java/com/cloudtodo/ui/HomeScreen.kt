@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.DropdownMenu
@@ -92,6 +93,11 @@ fun HomeScreen(
     tasks: List<TaskEntity>,
     showDueTodayInMyDay: Boolean = true,
     isSyncing: Boolean,
+    isOnline: Boolean = true,
+    pendingCount: Int = 0,
+    authExpired: Boolean = false,
+    lastSyncAtMs: Long = 0L,
+    onReLoginClick: () -> Unit = {},
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDestination: (SelectedDestination) -> Unit,
@@ -207,6 +213,25 @@ fun HomeScreen(
                     )
                 }
                 Spacer(Modifier.size(12.dp))
+                val syncText = when {
+                    authExpired -> "登录已过期 · 点此重登"
+                    !isOnline && pendingCount > 0 -> "离线 · 待同步 $pendingCount 项"
+                    !isOnline -> "离线模式"
+                    isSyncing -> "正在同步..."
+                    pendingCount > 0 -> "待同步 $pendingCount 项"
+                    lastSyncAtMs > 0L -> {
+                        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                        "已同步 ${fmt.format(java.util.Date(lastSyncAtMs))}"
+                    }
+                    else -> serverUrl.removePrefix("https://").removePrefix("http://")
+                }
+                val syncColor = when {
+                    authExpired || pendingCount > 0 -> Color(0xFFD97706)
+                    !isOnline -> AppColors.TextMuted
+                    isSyncing -> AppColors.AccentBlue
+                    lastSyncAtMs > 0L -> Color(0xFF059669)
+                    else -> AppColors.TextMuted
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = username.ifBlank { "CloudToDo" },
@@ -215,16 +240,60 @@ fun HomeScreen(
                         color = AppColors.TextPrimary
                     )
                     Text(
-                        text = serverUrl.removePrefix("https://").removePrefix("http://"),
+                        text = syncText,
                         fontSize = 12.sp,
-                        color = AppColors.TextMuted
+                        color = syncColor
                     )
+                }
+                Box {
+                    IconButton(onClick = { if (authExpired) onReLoginClick() else onRefresh() }) {
+                        Icon(
+                            Icons.Outlined.Sync,
+                            contentDescription = "同步",
+                            tint = if (authExpired || pendingCount > 0) Color(0xFFD97706) else AppColors.TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (pendingCount > 0 && !isSyncing) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 10.dp, end = 10.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFD97706))
+                        )
+                    }
                 }
                 IconButton(onClick = { searchOpen = true }) {
                     Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = AppColors.TextSecondary, modifier = Modifier.size(24.dp))
                 }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = AppColors.TextSecondary, modifier = Modifier.size(22.dp))
+                }
+            }
+            if (authExpired) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFFFFBEB))
+                        .clickable { onReLoginClick() }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "登录状态已过期，本地修改已安全保留，点击重新登录同步",
+                        color = Color(0xFF92400E),
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "重登",
+                        color = Color(0xFFB45309),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }

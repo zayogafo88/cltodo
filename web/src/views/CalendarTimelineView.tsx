@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Star, X } from 'lucide-react';
-import { apiFetch } from '../api/client.ts';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
 import { playTaskCompleteSound } from '../utils/sound.ts';
 import { usePrefs, weekStartDay } from '../utils/prefs.ts';
+import type { CreateTaskInput } from '../store/localStore.ts';
 
 type Props = {
+  tasks: TaskItem[];
   lists: TodoList[];
   defaultListId: string | null;
-  onChanged: () => void;
+  onCreateTask: (input: CreateTaskInput) => void;
+  onUpdateTask: (taskId: string, patch: Partial<TaskItem>) => void;
+  onToggleComplete: (taskId: string) => void;
+  onDeleteTask: (taskId: string) => boolean;
+  onAddStep: (taskId: string, title: string) => void;
+  onToggleStep: (stepId: string, completed: boolean) => void;
+  onDeleteStep: (stepId: string) => void;
   onToast: (msg: string, onUndo?: () => void) => void;
 };
 
@@ -68,7 +75,19 @@ function computeOverlapLayout(tasks: TaskItem[]): Record<string, { col: number; 
   return result;
 }
 
-export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast }: Props) {
+export function CalendarTimelineView({
+  tasks,
+  lists,
+  defaultListId,
+  onCreateTask,
+  onUpdateTask,
+  onToggleComplete,
+  onDeleteTask,
+  onAddStep,
+  onToggleStep,
+  onDeleteStep,
+  onToast,
+}: Props) {
   const prefs = usePrefs();
   const todayStr = localTodayString();
   const [selectedDate, setSelectedDate] = useState(todayStr);
@@ -77,8 +96,6 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const [snapMinutes, setSnapMinutes] = useState<10 | 15 | 30>(15);
   const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false);
 
-  const [badges, setBadges] = useState<Record<string, number>>({});
-  const [dayTasks, setDayTasks] = useState<TaskItem[]>([]);
   const [lastUsedListId, setLastUsedListId] = useState<string>(
     defaultListId || lists.find((l) => l.is_default)?.id || lists[0]?.id || ''
   );
@@ -118,7 +135,11 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const quickTitleInputRef = useRef<HTMLInputElement | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const editingTask = useMemo(
+    () => (editingTaskId ? tasks.find((t) => t.id === editingTaskId) ?? null : null),
+    [tasks, editingTaskId]
+  );
   const [formTitle, setFormTitle] = useState('');
   const [formListId, setFormListId] = useState('');
   const [formDate, setFormDate] = useState(todayStr);
@@ -129,8 +150,9 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const [formImportant, setFormImportant] = useState(false);
   const [formNote, setFormNote] = useState('');
   const [formRecurrence, setFormRecurrence] = useState<RecurrenceRule>('none');
-  const [formSteps, setFormSteps] = useState<TaskStep[]>([]);
+  const [draftSteps, setDraftSteps] = useState<TaskStep[]>([]);
   const [newStepText, setNewStepText] = useState('');
+  const formSteps = editingTask ? editingTask.steps : draftSteps;
 
   useEffect(() => {
     if (quickAddOpen) {
@@ -140,23 +162,26 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   const monthKey = `${viewYear}-${pad2(viewMonth + 1)}`;
 
-  async function loadMonthBadges() {
-    const res = await apiFetch<{ counts: Record<string, number> }>(`/api/v1/tasks/calendar-badges?month=${monthKey}`);
-    setBadges(res.counts);
-  }
+  const badges = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const prefix = `${monthKey}-`;
+    for (const t of tasks) {
+      if (t.is_completed || !t.due_date || !t.due_date.startsWith(prefix)) continue;
+      counts[t.due_date] = (counts[t.due_date] ?? 0) + 1;
+    }
+    return counts;
+  }, [tasks, monthKey]);
 
-  async function loadDayTasks() {
-    const res = await apiFetch<{ tasks: TaskItem[] }>(`/api/v1/tasks?date=${selectedDate}&today=${todayStr}`);
-    setDayTasks(res.tasks);
-  }
-
-  useEffect(() => {
-    loadMonthBadges().catch(() => {});
-  }, [monthKey]);
-
-  useEffect(() => {
-    loadDayTasks().catch(() => {});
-  }, [selectedDate]);
+  const dayTasks = useMemo(
+    () =>
+      tasks
+        .filter((t) => t.due_date === selectedDate)
+        .sort((a, b) => {
+          if (Boolean(a.is_completed) !== Boolean(b.is_completed)) return a.is_completed ? 1 : -1;
+          return (a.due_time || '').localeCompare(b.due_time || '');
+        }),
+    [tasks, selectedDate]
+  );
 
   // Auto-scroll timeline to ~8:00 AM on first mount
   useEffect(() => {
@@ -198,7 +223,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
   function openCreateModal(timeStr: string) {
-    setEditingTask(null);
+    setEditingTaskId(null);
     setFormTitle('');
     const fallbackList = defaultListId || lastUsedListId || lists.find((l) => l.is_default)?.id || lists[0]?.id || '';
     setFormListId(fallbackList);
@@ -210,7 +235,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setFormMyDay(selectedDate === todayStr);
     setFormNote('');
     setFormRecurrence('none');
-    setFormSteps([]);
+    setDraftSteps([]);
     setNewStepText('');
     setModalOpen(false);
     setQuickAddOpen(true);
@@ -218,7 +243,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   function openEditModal(task: TaskItem) {
     setQuickAddOpen(false);
-    setEditingTask(task);
+    setEditingTaskId(task.id);
     setFormTitle(task.title);
     setFormListId(task.list_id);
     setFormDate(task.due_date || selectedDate);
@@ -229,23 +254,18 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setFormMyDay(task.my_day_date === todayStr);
     setFormNote(task.note || '');
     setFormRecurrence(task.recurrence_rule || 'none');
-    setFormSteps(task.steps || []);
+    setDraftSteps(task.steps || []);
     setNewStepText('');
     setModalOpen(true);
   }
 
-  async function handleAddStep() {
+  function handleAddStep() {
     const t = newStepText.trim();
     if (!t) return;
     if (editingTask) {
-      const res = await apiFetch<{ step: TaskStep }>(`/api/v1/tasks/${editingTask.id}/steps`, {
-        method: 'POST',
-        body: JSON.stringify({ title: t }),
-      });
-      setFormSteps((prev) => [...prev, res.step]);
-      loadDayTasks().catch(() => {});
+      onAddStep(editingTask.id, t);
     } else {
-      setFormSteps((prev) => [
+      setDraftSteps((prev) => [
         ...prev,
         { id: `temp-${Date.now()}-${Math.random()}`, task_id: '', title: t, is_completed: 0, sort_order: prev.length },
       ]);
@@ -253,116 +273,83 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setNewStepText('');
   }
 
-  async function handleToggleStep(step: TaskStep) {
+  function handleToggleStep(step: TaskStep) {
     const nextCompleted = step.is_completed ? 0 : 1;
-    if (nextCompleted === 1 && prefs.playSoundOnComplete) playTaskCompleteSound();
-    setFormSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, is_completed: nextCompleted } : s)));
-    if (editingTask && !step.id.startsWith('temp-')) {
-      await apiFetch(`/api/v1/tasks/steps/${step.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ is_completed: Boolean(nextCompleted) }),
-      });
-      loadDayTasks().catch(() => {});
+    if (editingTask) {
+      onToggleStep(step.id, Boolean(nextCompleted));
+    } else {
+      if (nextCompleted === 1 && prefs.playSoundOnComplete) playTaskCompleteSound();
+      setDraftSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, is_completed: nextCompleted } : s)));
     }
   }
 
-  async function handleDeleteStep(step: TaskStep) {
-    setFormSteps((prev) => prev.filter((s) => s.id !== step.id));
-    if (editingTask && !step.id.startsWith('temp-')) {
-      await apiFetch(`/api/v1/tasks/steps/${step.id}`, { method: 'DELETE' });
-      loadDayTasks().catch(() => {});
+  function handleDeleteStep(step: TaskStep) {
+    if (editingTask) {
+      onDeleteStep(step.id);
+    } else {
+      setDraftSteps((prev) => prev.filter((s) => s.id !== step.id));
     }
   }
 
-  async function submitModal(e: React.FormEvent) {
+  function submitModal(e: React.FormEvent) {
     e.preventDefault();
     const title = formTitle.trim();
     if (!title) return;
 
     const myDayVal = formMyDay ? todayStr : null;
     const dueTimeVal = formAllDay ? null : formTime;
-    const prevTasks = dayTasks;
 
-    try {
-      if (editingTask) {
-        const patch = {
-          title,
-          note: formNote,
-          list_id: formListId,
-          due_date: formDate,
-          due_time: dueTimeVal,
-          is_important: formImportant ? 1 : 0,
-          duration_minutes: formDuration,
-          my_day_date: myDayVal,
-          recurrence_rule: formRecurrence,
-        };
-        setDayTasks((prev) => prev.map((t) => (t.id === editingTask.id ? { ...t, ...patch, steps: formSteps } : t)));
-        setModalOpen(false);
-        await apiFetch(`/api/v1/tasks/${editingTask.id}`, { method: 'PATCH', body: JSON.stringify(patch) });
-        onToast(`已更新「${title}」`);
-      } else {
-        setModalOpen(false);
-        setQuickAddOpen(false);
-        const res = await apiFetch<{ task: TaskItem }>('/api/v1/tasks', {
-          method: 'POST',
-          body: JSON.stringify({
-            title,
-            note: formNote,
-            list_id: formListId,
-            due_date: formDate,
-            due_time: dueTimeVal,
-            is_important: formImportant,
-            duration_minutes: formDuration,
-            my_day_date: myDayVal,
-            recurrence_rule: formRecurrence,
-          }),
-        });
-        if (formSteps.length > 0 && res.task?.id) {
-          for (const s of formSteps) {
-            await apiFetch(`/api/v1/tasks/${res.task.id}/steps`, {
-              method: 'POST',
-              body: JSON.stringify({ title: s.title }),
-            });
-          }
-        }
-        setLastUsedListId(formListId);
-        onToast(formAllDay ? `已创建全天任务「${title}」` : `已在 ${formTime} 创建任务「${title}」`);
-      }
-      await Promise.all([loadDayTasks(), loadMonthBadges()]);
-      onChanged();
-    } catch (err) {
-      setDayTasks(prevTasks);
-      onToast(err instanceof Error ? err.message : '保存失败');
+    if (editingTask) {
+      onUpdateTask(editingTask.id, {
+        title,
+        note: formNote,
+        list_id: formListId,
+        due_date: formDate,
+        due_time: dueTimeVal,
+        is_important: formImportant ? 1 : 0,
+        duration_minutes: formDuration,
+        my_day_date: myDayVal,
+        recurrence_rule: formRecurrence,
+      });
+      setModalOpen(false);
+      onToast(`已更新「${title}」`);
+    } else {
+      setModalOpen(false);
+      setQuickAddOpen(false);
+      onCreateTask({
+        title,
+        note: formNote,
+        list_id: formListId,
+        due_date: formDate,
+        due_time: dueTimeVal,
+        is_important: formImportant,
+        duration_minutes: formDuration,
+        my_day_date: myDayVal,
+        recurrence_rule: formRecurrence,
+        steps: draftSteps.map((s) => ({ title: s.title })),
+      });
+      setDraftSteps([]);
+      setLastUsedListId(formListId);
+      onToast(formAllDay ? `已创建全天任务「${title}」` : `已在 ${formTime} 创建任务「${title}」`);
     }
   }
 
-  async function deleteEditingTask() {
+  function deleteEditingTask() {
     if (!editingTask) return;
-    await apiFetch(`/api/v1/tasks/${editingTask.id}`, { method: 'DELETE' });
-    setModalOpen(false);
-    onToast('已删除任务');
-    await Promise.all([loadDayTasks(), loadMonthBadges()]);
-    onChanged();
+    if (onDeleteTask(editingTask.id)) {
+      setModalOpen(false);
+      setEditingTaskId(null);
+    }
   }
 
-  async function toggleComplete(taskId: string) {
-    const target = dayTasks.find((t) => t.id === taskId);
-    if (target && !target.is_completed && prefs.playSoundOnComplete) playTaskCompleteSound();
-    const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, { method: 'POST' });
-    if (res.nextTask) onToast('已完成重复任务，已自动生成下一期');
-    await Promise.all([loadDayTasks(), loadMonthBadges()]);
-    onChanged();
+  function toggleComplete(taskId: string) {
+    onToggleComplete(taskId);
   }
 
-  async function revertTaskTime(taskId: string, prevTime: string) {
-    setDayTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, due_time: prevTime } : t)));
-    await apiFetch(`/api/v1/tasks/${taskId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ due_time: prevTime }),
-    });
+  function revertTaskTime(taskId: string, prevTime: string) {
+    onUpdateTask(taskId, { due_time: prevTime });
     setLastUndo((cur) => (cur?.taskId === taskId && cur?.prevTime === prevTime ? null : cur));
     onToast(`已撤回至 ${prevTime}`);
-    onChanged();
   }
 
   function calcSnappedFromClientY(clientY: number): number {
@@ -593,16 +580,11 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
           suppressNextClickRef.current = false;
         }, 250);
         if (nextTime !== prevTime) {
-          setDayTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, due_time: nextTime } : t)));
-          await apiFetch(`/api/v1/tasks/${task.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ due_time: nextTime }),
-          });
+          onUpdateTask(task.id, { due_time: nextTime });
           setLastUndo({ taskId: task.id, title: task.title, prevTime });
           onToast(`已调整至 ${nextTime}`, () => {
             revertTaskTime(task.id, prevTime);
           });
-          onChanged();
         }
       } else if (!movedBeforeLongPress && ue.type === 'pointerup') {
         openEditModal(task);

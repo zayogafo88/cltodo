@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpDown,
   Calendar,
   Check,
   ChevronDown,
   ChevronRight,
+  CloudOff,
   Download,
   FolderPlus,
   KeyRound,
@@ -14,6 +16,7 @@ import {
   Pencil,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   Settings,
   Share2,
@@ -25,7 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { apiFetch, downloadBackupJson, getToken, setToken } from './api/client.ts';
+import { apiFetch, downloadBackupJson, getCachedUser, getToken, setCachedUser, setToken } from './api/client.ts';
 import {
   RECURRENCE_LABELS,
   THEME_OPTIONS,
@@ -47,6 +50,7 @@ import { SettingsModal } from './components/SettingsModal.tsx';
 import { ListMenuSheet } from './components/ListMenuSheet.tsx';
 import { parseDateText } from './utils/dateTextParser.ts';
 import { SORT_LABELS, getSort, setSort, usePrefs, type SortPref } from './utils/prefs.ts';
+import { useLocalStore } from './store/localStore.ts';
 import type { RecurrenceRule } from './types.ts';
 
 type Mode =
@@ -66,23 +70,23 @@ const SMART_META: Record<SmartViewKey, { name: string; icon: string; theme: stri
 const LIST_ICON_CHOICES = ['📋', '🏠', '🛒', '💼', '📚', '💪', '✈️', '💡', '🎯', '🎵', '🍔', '⚡'];
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [bootLoading, setBootLoading] = useState(true);
+  const [user, setUser] = useState<User | null>(() => {
+    if (!getToken()) return null;
+    const cached = getCachedUser();
+    if (cached) return cached;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { id: '', username: '离线用户', role: 'user', is_active: 1 };
+    }
+    return null;
+  });
+  const [bootLoading, setBootLoading] = useState<boolean>(() =>
+    Boolean(getToken() && !getCachedUser() && (typeof navigator === 'undefined' || navigator.onLine))
+  );
+  const [reLoginOpen, setReLoginOpen] = useState(false);
+  const [reLoginPwd, setReLoginPwd] = useState('');
+  const [reLoginLoading, setReLoginLoading] = useState(false);
+  const [reLoginError, setReLoginError] = useState('');
 
-  const [lists, setLists] = useState<TodoList[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('cloudtodo_cache_lists') || '[]');
-    } catch {
-      return [];
-    }
-  });
-  const [groups, setGroups] = useState<ListGroup[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('cloudtodo_cache_groups') || '[]');
-    } catch {
-      return [];
-    }
-  });
   const [groupMenuOpenId, setGroupMenuOpenId] = useState<string | null>(null);
   const [groupMenuPos, setGroupMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -91,14 +95,6 @@ export default function App() {
   const [renameGroupName, setRenameGroupName] = useState('');
   const [manageGroupTarget, setManageGroupTarget] = useState<ListGroup | null>(null);
   const [manageGroupIsNew, setManageGroupIsNew] = useState(false);
-  const [smartCounts, setSmartCounts] = useState<SmartCounts>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('cloudtodo_cache_counts') || '{"myday":0,"important":0,"planned":0}');
-    } catch {
-      return { myday: 0, important: 0, planned: 0 };
-    }
-  });
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [mode, setMode] = useState<Mode>({ type: 'smart', key: 'myday' });
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -186,66 +182,16 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur === item ? null : cur)), onUndo ? 5500 : 2800);
   }, []);
 
-  // Verify existing session token on load
-  useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      setBootLoading(false);
-      return;
-    }
-    apiFetch<{ user: User }>('/api/v1/auth/me')
-      .then((res) => setUser(res.user))
-      .catch(() => setToken(null))
-      .finally(() => setBootLoading(false));
+  const handleBootSyncDone = useCallback(() => {
+    setBootLoading(false);
   }, []);
 
-  const fetchCountsAndLists = useCallback(async () => {
-    if (!user) return;
-    const today = localTodayString();
-    const [listsRes, countsRes, groupsRes] = await Promise.all([
-      apiFetch<{ lists: TodoList[] }>('/api/v1/lists'),
-      apiFetch<SmartCounts>(`/api/v1/tasks/smart-counts?today=${today}${prefs.showDueTodayInMyDay ? '&dueToday=1' : ''}`),
-      apiFetch<{ groups: ListGroup[] }>('/api/v1/groups').catch(() => ({ groups: [] as ListGroup[] })),
-    ]);
-    setLists(listsRes.lists);
-    setSmartCounts(countsRes);
-    setGroups(groupsRes.groups);
-    localStorage.setItem('cloudtodo_cache_lists', JSON.stringify(listsRes.lists));
-    localStorage.setItem('cloudtodo_cache_counts', JSON.stringify(countsRes));
-    localStorage.setItem('cloudtodo_cache_groups', JSON.stringify(groupsRes.groups));
-  }, [user, prefs.showDueTodayInMyDay]);
-
-  const fetchTasks = useCallback(async () => {
-    if (!user) return;
-    const today = localTodayString();
-    const q = search.trim();
-    let qs = `today=${today}${prefs.showDueTodayInMyDay ? '&dueToday=1' : ''}`;
-    if (q) {
-      qs += `&q=${encodeURIComponent(q)}`;
-    } else if (mode.type === 'smart') {
-      qs += `&smart=${mode.key}`;
-    } else if (mode.type === 'list') {
-      qs += `&listId=${mode.id}`;
-    } else {
-      return;
-    }
-    const res = await apiFetch<{ tasks: TaskItem[] }>(`/api/v1/tasks?${qs}`);
-    setTasks(res.tasks);
-  }, [user, mode, search, prefs.showDueTodayInMyDay]);
-
-  useEffect(() => {
-    if (user) fetchCountsAndLists().catch(() => {});
-  }, [user, fetchCountsAndLists]);
-
-  useEffect(() => {
-    if (!user) return;
-    if (search.trim() || mode.type === 'smart' || mode.type === 'list') {
-      const id = window.setTimeout(() => {
-        fetchTasks().catch(() => {});
-      }, search.trim() ? 180 : 0);
-      return () => window.clearTimeout(id);
-    }
-  }, [user, mode, search, fetchTasks]);
+  const store = useLocalStore({
+    user,
+    onUserUpdated: setUser,
+    onBootSyncDone: handleBootSyncDone,
+    onToast: showToast,
+  });
 
   // Handle ?join=XXXXXX deep link
   useEffect(() => {
@@ -259,25 +205,61 @@ export default function App() {
     }
   }, [user]);
 
-  // Periodic background sync (30s) + instant sync when returning to browser tab
-  useEffect(() => {
-    if (!user) return;
-    const syncNow = () => {
-      fetchCountsAndLists().catch(() => {});
-      if (search.trim() || mode.type === 'smart' || mode.type === 'list') {
-        fetchTasks().catch(() => {});
+  const todayStr = localTodayString();
+
+  // Derive lists (with local pending_count) and smartCounts entirely offline in 0ms
+  const lists = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of store.tasks) {
+      if (!t.is_completed) counts.set(t.list_id, (counts.get(t.list_id) ?? 0) + 1);
+    }
+    return [...store.lists]
+      .sort((a, b) => {
+        if (Boolean(a.is_default) !== Boolean(b.is_default)) return a.is_default ? -1 : 1;
+        return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+      })
+      .map((l) => ({ ...l, pending_count: counts.get(l.id) ?? 0 }));
+  }, [store.lists, store.tasks]);
+
+  const groups = store.groups;
+
+  const smartCounts: SmartCounts = useMemo(() => {
+    let myday = 0;
+    let important = 0;
+    let planned = 0;
+    for (const t of store.tasks) {
+      if (t.is_completed) continue;
+      if (t.my_day_date === todayStr || (prefs.showDueTodayInMyDay && t.due_date === todayStr)) myday++;
+      if (t.is_important) important++;
+      if (t.due_date || t.recurrence_rule !== 'none') planned++;
+    }
+    return { myday, important, planned };
+  }, [store.tasks, todayStr, prefs.showDueTodayInMyDay]);
+
+  // Visible tasks for the current view or global search (0ms local filtering)
+  const tasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return store.tasks.filter(
+        (t) => t.title.toLowerCase().includes(q) || (t.note && t.note.toLowerCase().includes(q))
+      );
+    }
+    if (mode.type === 'list') {
+      return store.tasks.filter((t) => t.list_id === mode.id);
+    }
+    if (mode.type === 'smart') {
+      if (mode.key === 'myday') {
+        return store.tasks.filter(
+          (t) => t.my_day_date === todayStr || (prefs.showDueTodayInMyDay && t.due_date === todayStr)
+        );
       }
-    };
-    const timer = window.setInterval(syncNow, 30_000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') syncNow();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [user, mode, search, fetchCountsAndLists, fetchTasks]);
+      if (mode.key === 'important') {
+        return store.tasks.filter((t) => Boolean(t.is_important));
+      }
+      return store.tasks.filter((t) => Boolean(t.due_date) || t.recurrence_rule !== 'none');
+    }
+    return store.tasks;
+  }, [store.tasks, search, mode, todayStr, prefs.showDueTodayInMyDay]);
 
   const activeList = useMemo(
     () => (mode.type === 'list' ? lists.find((l) => l.id === mode.id) ?? null : null),
@@ -285,8 +267,8 @@ export default function App() {
   );
 
   const selectedTask = useMemo(
-    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
-    [tasks, selectedTaskId]
+    () => store.tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [store.tasks, selectedTaskId]
   );
 
   const sortKeyId = mode.type === 'list' ? mode.id : mode.type === 'smart' ? mode.key : '';
@@ -317,9 +299,49 @@ export default function App() {
   }, [tasks, sortPref, prefs.addTaskAtTop, prefs.moveStarredToTop]);
   const completedTasks = useMemo(() => tasks.filter((t) => Boolean(t.is_completed)), [tasks]);
 
-  // --- Optimistic 0ms Handlers (Background API Sync + Rollback on Failure) ---
+  // --- Manual Sync & Re-Login ---
 
-  async function handleAddTask() {
+  async function handleManualSync() {
+    if (!store.isOnline) {
+      showToast('当前处于离线模式，改动已保存在本地');
+      return;
+    }
+    if (store.authExpired) {
+      setReLoginError('');
+      setReLoginPwd('');
+      setReLoginOpen(true);
+      return;
+    }
+    const ok = await store.syncNow({ force: true });
+    if (ok) showToast('已同步最新数据');
+    else showToast('同步失败，本地改动已保留');
+  }
+
+  async function handleReLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user) return;
+    setReLoginError('');
+    setReLoginLoading(true);
+    try {
+      const res = await apiFetch<{ token: string; user: User }>('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: user.username, password: reLoginPwd, deviceName: 'Web' }),
+      });
+      setToken(res.token);
+      setReLoginOpen(false);
+      setReLoginPwd('');
+      store.onReauthenticated(res.user);
+      showToast('已重新登录，正在同步本地改动');
+    } catch (err) {
+      setReLoginError(err instanceof Error ? err.message : '登录失败');
+    } finally {
+      setReLoginLoading(false);
+    }
+  }
+
+  // --- Local-First 0ms Handlers (Works Offline + 30s Debounced Merged Sync) ---
+
+  function handleAddTask() {
     let title = quickTitle.trim();
     if (!title || !user) return;
     const today = localTodayString();
@@ -331,151 +353,63 @@ export default function App() {
       parsedTime = r.time;
       if (prefs.removeDateFromTitle && (r.date || r.time)) title = r.cleanedTitle;
     }
-    const defaultList = lists.find((l) => l.is_default);
+    const defaultList = lists.find((l) => l.is_default) ?? lists[0];
     const targetListId = mode.type === 'list' ? mode.id : defaultList?.id || '';
-    const tempId = `temp-${Date.now()}`;
+    if (!targetListId) {
+      showToast('请先等待初始清单加载或新建一个清单');
+      return;
+    }
     const isImportant = mode.type === 'smart' && mode.key === 'important';
     const myDayDate = mode.type === 'smart' && mode.key === 'myday' ? today : null;
     const dueDate = quickRemind?.date ?? quickDue ?? parsedDate ?? (mode.type === 'smart' && mode.key === 'planned' ? today : null);
     const dueTime = quickRemind?.time ?? (quickRemind || quickDue ? null : parsedTime);
     const repeatRule = quickRepeat;
 
-    const optimistic: TaskItem = {
-      id: tempId,
-      list_id: targetListId,
-      creator_id: user.id,
-      creator_username: user.username,
-      list_name: lists.find((l) => l.id === targetListId)?.name,
-      title,
-      note: '',
-      is_completed: 0,
-      completed_at: null,
-      is_important: isImportant ? 1 : 0,
-      my_day_date: myDayDate,
-      due_date: dueDate,
-      due_time: dueTime,
-      duration_minutes: 60,
-      reminder_at: null,
-      recurrence_rule: repeatRule,
-      created_at: Date.now(),
-      steps: [],
-    };
-
     setQuickTitle('');
     setQuickDue(null);
     setQuickRemind(null);
     setQuickRepeat('none');
-    setTasks((prev) => (prefs.addTaskAtTop ? [optimistic, ...prev] : [...prev, optimistic]));
 
-    try {
-      const res = await apiFetch<{ task: TaskItem }>('/api/v1/tasks', {
-        method: 'POST',
-        body: JSON.stringify({
-          list_id: targetListId,
-          title,
-          is_important: isImportant,
-          my_day_date: myDayDate,
-          due_date: dueDate,
-          due_time: dueTime,
-          recurrence_rule: repeatRule,
-        }),
-      });
-      setTasks((prev) => prev.map((t) => (t.id === tempId ? res.task : t)));
-      fetchCountsAndLists().catch(() => {});
-    } catch (err) {
-      setTasks((prev) => prev.filter((t) => t.id !== tempId));
-      showToast(err instanceof Error ? err.message : '添加任务失败');
-    }
+    store.createTask({
+      list_id: targetListId,
+      title,
+      is_important: isImportant,
+      my_day_date: myDayDate,
+      due_date: dueDate,
+      due_time: dueTime,
+      recurrence_rule: repeatRule,
+    });
   }
 
-  async function handleToggleComplete(taskId: string) {
-    const prevTasks = tasks;
-    const target = tasks.find((t) => t.id === taskId);
-    if (!target) return;
-    const nextCompleted = target.is_completed ? 0 : 1;
-    if (nextCompleted === 1 && prefs.playSoundOnComplete) playTaskCompleteSound();
-
-    setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, is_completed: nextCompleted } : t))
-    );
-
-    try {
-      const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, {
-        method: 'POST',
-        body: JSON.stringify({ completed: Boolean(nextCompleted) }),
-      });
-      if (res.nextTask) {
-        setTasks((prev) => [{ ...(res.nextTask as TaskItem), steps: [] }, ...prev]);
-        showToast('已完成重复任务，已自动生成下一期');
-      }
-      fetchCountsAndLists().catch(() => {});
-    } catch (err) {
-      setTasks(prevTasks);
-      showToast(err instanceof Error ? err.message : '更新状态失败');
-    }
+  function handleToggleComplete(taskId: string) {
+    const res = store.toggleComplete(taskId);
+    if (res.completed && prefs.playSoundOnComplete) playTaskCompleteSound();
+    if (res.spawnedTask) showToast('已完成重复任务，已自动生成下一期');
   }
 
-  async function handleUpdateTask(taskId: string, patch: Partial<TaskItem>) {
-    const prevTasks = tasks;
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
-
-    try {
-      const res = await apiFetch<{ task: TaskItem }>(`/api/v1/tasks/${taskId}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
-      fetchCountsAndLists().catch(() => {});
-    } catch (err) {
-      setTasks(prevTasks);
-      showToast(err instanceof Error ? err.message : '保存失败');
-    }
+  function handleUpdateTask(taskId: string, patch: Partial<TaskItem>) {
+    store.updateTask(taskId, patch);
   }
 
-  async function handleDeleteTask(taskId: string) {
-    if (prefs.confirmBeforeDelete && !window.confirm('确定删除此任务？')) return;
-    const prevTasks = tasks;
-    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+  function handleDeleteTask(taskId: string): boolean {
+    if (prefs.confirmBeforeDelete && !window.confirm('确定删除此任务？')) return false;
+    store.deleteTask(taskId);
     if (selectedTaskId === taskId) setSelectedTaskId(null);
-
-    try {
-      await apiFetch(`/api/v1/tasks/${taskId}`, { method: 'DELETE' });
-      fetchCountsAndLists().catch(() => {});
-      showToast('已删除任务');
-    } catch (err) {
-      setTasks(prevTasks);
-      showToast(err instanceof Error ? err.message : '删除失败');
-    }
+    showToast('已删除任务');
+    return true;
   }
 
-  async function handleClearAllCompleted() {
+  function handleClearAllCompleted() {
     const ids = completedTasks.map((t) => t.id);
     if (ids.length === 0) {
       setConfirmClearCompleted(false);
       return;
     }
     const idSet = new Set(ids);
-    const prevTasks = tasks;
     setConfirmClearCompleted(false);
-    setTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
+    store.deleteTasks(ids);
     if (selectedTaskId && idSet.has(selectedTaskId)) setSelectedTaskId(null);
-
-    try {
-      const results = await Promise.allSettled(
-        ids.map((id) => apiFetch(`/api/v1/tasks/${id}`, { method: 'DELETE' }))
-      );
-      const failedCount = results.filter((r) => r.status === 'rejected').length;
-      if (failedCount > 0) {
-        await fetchTasks().catch(() => {});
-        showToast(`已删除 ${ids.length - failedCount} 条，${failedCount} 条删除失败`);
-      } else {
-        showToast(`已清空 ${ids.length} 条已完成任务`);
-      }
-      fetchCountsAndLists().catch(() => {});
-    } catch (err) {
-      setTasks(prevTasks);
-      showToast(err instanceof Error ? err.message : '清空失败');
-    }
+    showToast(`已清空 ${ids.length} 条已完成任务`);
   }
 
   function openCalendarFromCurrentView() {
@@ -515,218 +449,97 @@ export default function App() {
     }
   }
 
-  async function handleAddStep(taskId: string, title: string) {
-    const tempId = `temp-step-${Date.now()}`;
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId
-          ? { ...t, steps: [...t.steps, { id: tempId, task_id: taskId, title, is_completed: 0, sort_order: t.steps.length }] }
-          : t
-      )
-    );
-    try {
-      const res = await apiFetch<{ step: TaskItem['steps'][number] }>(`/api/v1/tasks/${taskId}/steps`, {
-        method: 'POST',
-        body: JSON.stringify({ title }),
-      });
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === taskId ? { ...t, steps: t.steps.map((s) => (s.id === tempId ? res.step : s)) } : t
-        )
-      );
-    } catch (err) {
-      setTasks((prev) =>
-        prev.map((t) => (t.id === taskId ? { ...t, steps: t.steps.filter((s) => s.id !== tempId) } : t))
-      );
-      showToast(err instanceof Error ? err.message : '添加子任务失败');
-    }
+  function handleAddStep(taskId: string, title: string) {
+    store.addStep(taskId, title);
   }
 
-  async function handleToggleStep(stepId: string, completed: boolean) {
-    if (completed) playTaskCompleteSound();
-    const prevTasks = tasks;
-    setTasks((prev) =>
-      prev.map((t) => ({
-        ...t,
-        steps: t.steps.map((s) => (s.id === stepId ? { ...s, is_completed: completed ? 1 : 0 } : s)),
-      }))
-    );
-    try {
-      await apiFetch(`/api/v1/tasks/steps/${stepId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ is_completed: completed }),
-      });
-    } catch (err) {
-      setTasks(prevTasks);
-      showToast(err instanceof Error ? err.message : '更新子任务失败');
-    }
+  function handleToggleStep(stepId: string, completed: boolean) {
+    if (completed && prefs.playSoundOnComplete) playTaskCompleteSound();
+    store.toggleStep(stepId, completed);
   }
 
-  async function handleDeleteStep(stepId: string) {
-    const prevTasks = tasks;
-    setTasks((prev) =>
-      prev.map((t) => ({ ...t, steps: t.steps.filter((s) => s.id !== stepId) }))
-    );
-    try {
-      await apiFetch(`/api/v1/tasks/steps/${stepId}`, { method: 'DELETE' });
-    } catch (err) {
-      setTasks(prevTasks);
-      showToast(err instanceof Error ? err.message : '删除子任务失败');
-    }
+  function handleDeleteStep(stepId: string) {
+    store.deleteStep(stepId);
   }
 
-  async function handleCreateList(e: React.FormEvent) {
+  function handleCreateList(e: React.FormEvent) {
     e.preventDefault();
     const name = newListName.trim();
     if (!name) return;
-    try {
-      const res = await apiFetch<{ list: TodoList }>('/api/v1/lists', {
-        method: 'POST',
-        body: JSON.stringify({ name, icon: newListIcon, theme_gradient: 'theme-aurora' }),
-      });
-      setNewListName('');
-      setNewListIcon('📋');
-      setNewListOpen(false);
-      setLists((prev) => [...prev, res.list]);
-      setMode({ type: 'list', id: res.list.id });
-      showToast(`已新建清单「${name}」`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '新建清单失败');
-    }
+    const created = store.createList(name, newListIcon, 'theme-aurora');
+    setNewListName('');
+    setNewListIcon('📋');
+    setNewListOpen(false);
+    setMode({ type: 'list', id: created.id });
+    showToast(`已新建清单「${name}」`);
   }
 
-  async function handleSaveEditList(e: React.FormEvent) {
+  function handleSaveEditList(e: React.FormEvent) {
     e.preventDefault();
     if (!editListModal) return;
     const name = editListName.trim();
     if (!name) return;
-    const id = editListModal.id;
-    const prevLists = lists;
-    setLists((prev) =>
-      prev.map((l) => (l.id === id ? { ...l, name, icon: editListIcon, theme_gradient: editListTheme } : l))
-    );
+    store.updateList(editListModal.id, { name, icon: editListIcon, theme_gradient: editListTheme });
     setEditListModal(null);
-
-    try {
-      await apiFetch(`/api/v1/lists/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name, icon: editListIcon, theme_gradient: editListTheme }),
-      });
-      showToast('已更新清单');
-    } catch (err) {
-      setLists(prevLists);
-      showToast(err instanceof Error ? err.message : '更新清单失败');
-    }
+    showToast('已更新清单');
   }
 
-  async function handleDeleteList(list: TodoList) {
+  function handleDeleteList(list: TodoList) {
     if (!window.confirm(`确定删除清单「${list.name}」及其全部任务？此操作不可撤销。`)) return;
-    try {
-      await apiFetch(`/api/v1/lists/${list.id}`, { method: 'DELETE' });
-      setEditListModal(null);
-      setLists((prev) => prev.filter((l) => l.id !== list.id));
-      if (mode.type === 'list' && mode.id === list.id) {
-        setMode({ type: 'smart', key: 'myday' });
-      }
-      fetchCountsAndLists().catch(() => {});
-      showToast(`已删除清单「${list.name}」`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '删除清单失败');
+    setEditListModal(null);
+    store.deleteList(list.id);
+    if (mode.type === 'list' && mode.id === list.id) {
+      setMode({ type: 'smart', key: 'myday' });
     }
+    showToast(`已删除清单「${list.name}」`);
   }
 
   // --- List Groups (matching Microsoft To Do folders) ---
 
-  async function handleCreateGroup(e: React.FormEvent) {
+  function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();
     const name = createGroupName.trim();
     if (!name) return;
-    try {
-      const res = await apiFetch<{ group: ListGroup }>('/api/v1/groups', {
-        method: 'POST',
-        body: JSON.stringify({ name }),
-      });
-      setGroups((prev) => [...prev, res.group]);
-      setCreateGroupName('');
-      setCreateGroupOpen(false);
-      // Immediately open "将列表添加到组中" matching Microsoft To Do flow
-      setManageGroupIsNew(true);
-      setManageGroupTarget(res.group);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '创建分组失败');
-    }
+    const created = store.createGroup(name);
+    setCreateGroupName('');
+    setCreateGroupOpen(false);
+    // Immediately open "将列表添加到组中" matching Microsoft To Do flow
+    setManageGroupIsNew(true);
+    setManageGroupTarget(created);
   }
 
-  async function handleRenameGroup(e: React.FormEvent) {
+  function handleRenameGroup(e: React.FormEvent) {
     e.preventDefault();
     if (!renameGroupTarget) return;
     const name = renameGroupName.trim();
     if (!name) return;
-    const id = renameGroupTarget.id;
-    const prevGroups = groups;
-    setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, name } : g)));
+    store.updateGroup(renameGroupTarget.id, { name });
     setRenameGroupTarget(null);
-    try {
-      await apiFetch(`/api/v1/groups/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name }),
-      });
-      showToast('已重命名分组');
-    } catch (err) {
-      setGroups(prevGroups);
-      showToast(err instanceof Error ? err.message : '重命名分组失败');
-    }
+    showToast('已重命名分组');
   }
 
-  async function handleToggleGroupCollapse(group: ListGroup) {
-    const next = group.is_collapsed ? 0 : 1;
-    setGroups((prev) => prev.map((g) => (g.id === group.id ? { ...g, is_collapsed: next } : g)));
-    apiFetch(`/api/v1/groups/${group.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ is_collapsed: Boolean(next) }),
-    }).catch(() => {});
+  function handleToggleGroupCollapse(group: ListGroup) {
+    store.updateGroup(group.id, { is_collapsed: group.is_collapsed ? 0 : 1 });
   }
 
-  async function handleToggleListInGroup(groupId: string, list: TodoList) {
+  function handleToggleListInGroup(groupId: string, list: TodoList) {
     const inThisGroup = list.group_id === groupId;
-    const prevLists = lists;
-    setLists((prev) =>
-      prev.map((l) => (l.id === list.id ? { ...l, group_id: inThisGroup ? null : groupId } : l))
-    );
-    try {
-      if (inThisGroup) {
-        await apiFetch(`/api/v1/groups/${groupId}/lists/${list.id}`, { method: 'DELETE' });
-      } else {
-        await apiFetch(`/api/v1/groups/${groupId}/lists`, {
-          method: 'POST',
-          body: JSON.stringify({ list_id: list.id }),
-        });
-      }
-    } catch (err) {
-      setLists(prevLists);
-      showToast(err instanceof Error ? err.message : '更新分组失败');
-    }
+    store.setListGroup(list.id, inThisGroup ? null : groupId);
   }
 
-  async function handleUngroupAndDelete(group: ListGroup) {
+  function handleUngroupAndDelete(group: ListGroup) {
     if (!window.confirm(`确定取消分组「${group.name}」吗？\n组内的所有清单和任务都会完整保留，仅移除分组。`)) return;
     setGroupMenuOpenId(null);
-    const prevGroups = groups;
-    const prevLists = lists;
-    setGroups((prev) => prev.filter((g) => g.id !== group.id));
-    setLists((prev) => prev.map((l) => (l.group_id === group.id ? { ...l, group_id: null } : l)));
-    try {
-      await apiFetch(`/api/v1/groups/${group.id}`, { method: 'DELETE' });
-      showToast(`已取消分组「${group.name}」`);
-    } catch (err) {
-      setGroups(prevGroups);
-      setLists(prevLists);
-      showToast(err instanceof Error ? err.message : '取消分组失败');
-    }
+    store.deleteGroup(group.id);
+    showToast(`已取消分组「${group.name}」`);
   }
 
   async function handleJoinSharedList(e: React.FormEvent) {
     e.preventDefault();
+    if (!navigator.onLine) {
+      showToast('加入共享清单需要联网');
+      return;
+    }
     try {
       const res = await apiFetch<{ list: TodoList }>('/api/v1/lists/join', {
         method: 'POST',
@@ -734,7 +547,7 @@ export default function App() {
       });
       setJoinOpen(false);
       setJoinCode('');
-      await fetchCountsAndLists();
+      await store.syncNow({ force: true });
       setMode({ type: 'list', id: res.list.id });
       showToast(`已加入共享清单「${res.list.name}」`);
     } catch (err) {
@@ -742,23 +555,17 @@ export default function App() {
     }
   }
 
-  async function handleChangeTheme(themeKey: string) {
+  function handleChangeTheme(themeKey: string) {
     if (!activeList) return;
-    const prevLists = lists;
-    setLists((prev) => prev.map((l) => (l.id === activeList.id ? { ...l, theme_gradient: themeKey } : l)));
-    try {
-      await apiFetch(`/api/v1/lists/${activeList.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ theme_gradient: themeKey }),
-      });
-    } catch (err) {
-      setLists(prevLists);
-      showToast(err instanceof Error ? err.message : '切换主题失败');
-    }
+    store.updateList(activeList.id, { theme_gradient: themeKey });
   }
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
+    if (!navigator.onLine) {
+      showToast('修改密码需要联网');
+      return;
+    }
     try {
       await apiFetch('/api/v1/auth/change-password', {
         method: 'POST',
@@ -774,8 +581,21 @@ export default function App() {
   }
 
   async function handleLogout() {
+    if (store.pendingCount > 0) {
+      if (store.isOnline && !store.authExpired) {
+        await store.syncNow({ force: true });
+      }
+      if (store.pendingCount > 0) {
+        const proceed = window.confirm(
+          `当前仍有 ${store.pendingCount} 条本地修改未同步到云端，退出登录将清空这些本地记录，确定继续吗？`
+        );
+        if (!proceed) return;
+      }
+    }
     await apiFetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+    store.clearStoreForLogout();
     setToken(null);
+    setCachedUser(null);
     setUser(null);
   }
 
@@ -784,8 +604,36 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthView onAuthed={(u) => setUser(u)} />;
+    return <AuthView onAuthed={(u) => store.onReauthenticated(u)} />;
   }
+
+  const syncTimeText = store.lastSyncAt
+    ? new Date(store.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : '';
+  const syncLabel = store.authExpired
+    ? '登录已过期'
+    : !store.isOnline
+      ? store.pendingCount > 0
+        ? `离线 · 待同步 ${store.pendingCount}`
+        : '离线模式'
+      : store.syncStatus === 'syncing'
+        ? '正在同步...'
+        : store.pendingCount > 0
+          ? `待同步 ${store.pendingCount} 项`
+          : store.syncStatus === 'error'
+            ? '同步待重试'
+            : syncTimeText
+              ? `已同步 ${syncTimeText}`
+              : '本地优先模式';
+  const syncTextCls = store.authExpired
+    ? 'text-amber-600'
+    : !store.isOnline
+      ? 'text-slate-500'
+      : store.syncStatus === 'error'
+        ? 'text-rose-500'
+        : store.pendingCount > 0
+          ? 'text-amber-600'
+          : 'text-emerald-600';
 
   const isSearching = Boolean(search.trim());
   const headerTitle = isSearching
@@ -823,21 +671,36 @@ export default function App() {
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold truncate">{user.username}</div>
-                <div className="text-[11px] text-emerald-600">已连接云端 D1</div>
+                <div className={`text-[11px] flex items-center gap-1 truncate ${syncTextCls}`}>
+                  {!store.isOnline && <CloudOff className="w-3 h-3 shrink-0" />}
+                  <span className="truncate">{syncLabel}</span>
+                </div>
               </div>
             </div>
 
-            <div className="relative">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setGearOpen((v) => !v)}
-                title="设置与管理"
-                className={`p-2 rounded-xl transition ${
-                  gearOpen ? 'bg-indigo-100 text-indigo-700' : 'text-slate-500 hover:bg-slate-200 hover:text-slate-800'
-                }`}
+                onClick={handleManualSync}
+                title="立即同步"
+                className="p-2 rounded-xl text-slate-500 hover:bg-slate-200 hover:text-indigo-600 transition relative"
               >
-                <Settings className="w-4 h-4" />
+                <RefreshCw className={`w-4 h-4 ${store.syncStatus === 'syncing' ? 'animate-spin text-indigo-600' : ''}`} />
+                {store.pendingCount > 0 && store.syncStatus !== 'syncing' && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
+                )}
               </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setGearOpen((v) => !v)}
+                  title="设置与管理"
+                  className={`p-2 rounded-xl transition ${
+                    gearOpen ? 'bg-indigo-100 text-indigo-700' : 'text-slate-500 hover:bg-slate-200 hover:text-slate-800'
+                  }`}
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
 
               {gearOpen && (
                 <>
@@ -947,6 +810,7 @@ export default function App() {
                   </div>
                 </>
               )}
+              </div>
             </div>
           </div>
 
@@ -1183,6 +1047,23 @@ export default function App() {
             {!isSearching && activeList ? `${activeList.icon} ${activeList.name}` : 'CloudToDo'}
           </span>
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleManualSync}
+              title={syncLabel}
+              className={`relative p-1.5 rounded-lg hover:bg-indigo-50 ${
+                store.authExpired ? 'text-amber-600' : !store.isOnline ? 'text-slate-400' : 'text-indigo-600'
+              }`}
+            >
+              {!store.isOnline ? (
+                <CloudOff className="w-5 h-5" />
+              ) : (
+                <RefreshCw className={`w-5 h-5 ${store.syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+              )}
+              {store.pendingCount > 0 && store.syncStatus !== 'syncing' && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-1 ring-white" />
+              )}
+            </button>
             {!isSearching && activeList && !activeList.is_default && (
               <button
                 type="button"
@@ -1204,11 +1085,38 @@ export default function App() {
           </div>
         </div>
 
+        {store.authExpired && (
+          <div className="shrink-0 px-3 sm:px-6 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-800">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+              <span className="truncate">登录状态已过期，本地修改已安全保留，重新登录后自动同步</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setReLoginError('');
+                setReLoginPwd('');
+                setReLoginOpen(true);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0"
+            >
+              重新登录
+            </button>
+          </div>
+        )}
+
         {!isSearching && mode.type === 'calendar' ? (
           <CalendarTimelineView
+            tasks={store.tasks}
             lists={lists}
             defaultListId={calendarOriginListId}
-            onChanged={() => fetchCountsAndLists()}
+            onCreateTask={(input) => store.createTask(input)}
+            onUpdateTask={handleUpdateTask}
+            onToggleComplete={handleToggleComplete}
+            onDeleteTask={handleDeleteTask}
+            onAddStep={handleAddStep}
+            onToggleStep={handleToggleStep}
+            onDeleteStep={handleDeleteStep}
             onToast={showToast}
           />
         ) : !isSearching && mode.type === 'admin' ? (
@@ -1485,7 +1393,9 @@ export default function App() {
           list={shareModalList}
           currentUserId={user.id}
           onClose={() => setShareModalList(null)}
-          onUpdated={() => fetchCountsAndLists().catch(() => {})}
+          onUpdated={() => {
+            void store.syncNow({ force: true });
+          }}
           onLeft={() => setMode({ type: 'smart', key: 'myday' })}
           onToast={showToast}
         />
@@ -1899,34 +1809,11 @@ export default function App() {
             if (navigator.share) navigator.share({ title: activeList.name, text }).catch(() => {});
             else navigator.clipboard?.writeText(text).then(() => showToast('已复制清单内容'));
           }}
-          onDuplicate={async () => {
+          onDuplicate={() => {
             setListMenuOpen(false);
-            try {
-              const res = await apiFetch<{ list: TodoList }>('/api/v1/lists', {
-                method: 'POST',
-                body: JSON.stringify({ name: `${activeList.name} 副本`, icon: activeList.icon, theme_gradient: activeList.theme_gradient || 'theme-aurora' }),
-              });
-              for (const t of tasks.filter((x) => !x.is_completed)) {
-                await apiFetch('/api/v1/tasks', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    list_id: res.list.id,
-                    title: t.title,
-                    note: t.note,
-                    is_important: t.is_important,
-                    due_date: t.due_date,
-                    due_time: t.due_time,
-                    recurrence_rule: t.recurrence_rule,
-                  }),
-                });
-              }
-              setLists((prev) => [...prev, res.list]);
-              setMode({ type: 'list', id: res.list.id });
-              fetchCountsAndLists().catch(() => {});
-              showToast(`已复制为「${res.list.name}」`);
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : '复制失败');
-            }
+            const created = store.duplicateList(activeList);
+            setMode({ type: 'list', id: created.id });
+            showToast(`已复制为「${created.name}」`);
           }}
           onShare={() => {
             setListMenuOpen(false);
@@ -1937,6 +1824,52 @@ export default function App() {
             handleDeleteList(activeList);
           }}
         />
+      )}
+
+      {reLoginOpen && (
+        <div className="fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleReLoginSubmit} className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">重新登录以同步</h3>
+              <button
+                type="button"
+                onClick={() => setReLoginOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              账号 <strong>{user.username}</strong> 的登录凭证已失效。你的本地数据与待同步修改仍完整保留，输入密码后将自动恢复同步。
+            </p>
+            <input
+              type="password"
+              autoFocus
+              required
+              placeholder="请输入登录密码"
+              value={reLoginPwd}
+              onChange={(e) => setReLoginPwd(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+            {reLoginError && <div className="text-xs text-rose-600 font-medium">{reLoginError}</div>}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setReLoginOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600"
+              >
+                稍后再说
+              </button>
+              <button
+                type="submit"
+                disabled={reLoginLoading || !reLoginPwd}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                {reLoginLoading ? '登录中...' : '登录并同步'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {toast && (

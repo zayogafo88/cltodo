@@ -14,6 +14,8 @@ data class AuthResult(val token: String, val userId: String, val username: Strin
 data class ListMemberDto(val id: String, val username: String, val role: String)
 data class ShareStateDto(val shareEnabled: Boolean, val shareCode: String?)
 
+class ApiHttpException(val statusCode: Int, message: String) : IllegalStateException(message)
+
 object CloudToDoApi {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
@@ -26,13 +28,23 @@ object CloudToDoApi {
     private fun executeJson(request: Request): JSONObject {
         client.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            val obj = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            val obj = if (raw.isNotBlank()) runCatching { JSONObject(raw) }.getOrDefault(JSONObject()) else JSONObject()
             if (!resp.isSuccessful) {
-                throw IllegalStateException(obj.optString("error", "请求失败 (${resp.code})"))
+                throw ApiHttpException(resp.code, obj.optString("error", "请求失败 (${resp.code})"))
             }
             return obj
         }
     }
+
+    suspend fun sync(baseUrl: String, token: String, payload: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/sync")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody(jsonType))
+                .build()
+            executeJson(req)
+        }
 
     suspend fun health(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
         try {

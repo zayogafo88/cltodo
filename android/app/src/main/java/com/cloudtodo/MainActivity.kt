@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
@@ -95,10 +96,12 @@ import com.cloudtodo.data.ListSortPref
 import com.cloudtodo.data.LocalDatabase
 import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.SyncManager
+import com.cloudtodo.data.SyncOutcome
 import com.cloudtodo.data.TaskEntity
 import com.cloudtodo.data.TaskStepDto
 import com.cloudtodo.notification.AlarmScheduler
 import com.cloudtodo.notification.ReminderScheduleStatus
+import com.cloudtodo.util.RecurrenceHelper
 import com.cloudtodo.ui.AppColors
 import com.cloudtodo.ui.AuthScreen
 import com.cloudtodo.ui.CalendarTimelineScreen
@@ -289,7 +292,15 @@ private fun CloudToDoRoot(
     var openAddBarOnNextList by remember { mutableStateOf(false) }
     var authLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
-    var isSyncing by remember { mutableStateOf(false) }
+    val isSyncing by SyncManager.isSyncing.collectAsState()
+    val isOnline by SyncManager.isOnline.collectAsState()
+    val authExpired by SyncManager.authExpired.collectAsState()
+    val lastSyncAtMs by SyncManager.lastSyncAtMs.collectAsState()
+    val pendingCount by db.pendingOpDao().observeCount().collectAsState(initial = 0)
+    var showReLoginDialog by remember { mutableStateOf(false) }
+    var reLoginPassword by remember { mutableStateOf("") }
+    var reLoginLoading by remember { mutableStateOf(false) }
+    var reLoginError by remember { mutableStateOf<String?>(null) }
     var promptedNotifOnce by remember { mutableStateOf(false) }
 
     var showNewListDialog by remember { mutableStateOf(false) }
@@ -383,20 +394,37 @@ private fun CloudToDoRoot(
         }
     }
 
-    // Completely silent background sync by default (no spinning popup indicator!)
+    // Single-request merged sync with optional user-facing toast on manual trigger
     fun syncFromCloud(
         activeToken: String,
         activeUrl: String,
-        minIntervalMs: Long = 0L
+        minIntervalMs: Long = 0L,
+        force: Boolean = false,
+        notifyResult: Boolean = false
     ) {
         scope.launch {
-            SyncManager.syncAll(
+            val outcome = SyncManager.syncAll(
                 context = context,
                 serverUrl = activeUrl,
                 token = activeToken,
                 today = today,
-                minIntervalMs = minIntervalMs
+                minIntervalMs = minIntervalMs,
+                force = force
             )
+            if (notifyResult) {
+                when (outcome) {
+                    SyncOutcome.SUCCESS -> toast("已同步最新数据")
+                    SyncOutcome.OFFLINE -> toast("当前处于离线模式，改动已保存在本地")
+                    SyncOutcome.AUTH_EXPIRED -> {
+                        reLoginError = null
+                        reLoginPassword = ""
+                        showReLoginDialog = true
+                        toast("登录已过期，请重新登录")
+                    }
+                    SyncOutcome.ERROR -> toast("同步失败，本地改动已保留")
+                    SyncOutcome.SKIPPED -> Unit
+                }
+            }
         }
     }
 
@@ -433,16 +461,22 @@ private fun CloudToDoRoot(
         }
     }
 
-    // 1) Silent auto-sync + midnight date check whenever app returns to foreground (ON_RESUME)
+    // 1) Resume (5min cooldown, or immediately if dirty) + midnight check + ON_STOP dirty flush
     DisposableEffect(lifecycleOwner, tokenState, savedServerUrl) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val latestToday = LocalDate.now().toString()
-                if (latestToday != today) today = latestToday
-                val tk = tokenState
-                if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
-                    syncFromCloud(tk, savedServerUrl, minIntervalMs = 5_000L)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    val latestToday = LocalDate.now().toString()
+                    if (latestToday != today) today = latestToday
+                    val tk = tokenState
+                    if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
+                        syncFromCloud(tk, savedServerUrl, minIntervalMs = SyncManager.RESUME_COOLDOWN_MS)
+                    }
                 }
+                Lifecycle.Event.ON_STOP -> {
+                    SyncManager.flushIfDirty(context)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -459,25 +493,12 @@ private fun CloudToDoRoot(
         }
     }
 
-    // 3) Silent initial sync on login + 30s foreground periodic background sync
+    // 3) One-shot startup sync on login + start ConnectivityManager reconnect monitor (no polling!)
     LaunchedEffect(tokenState, savedServerUrl) {
         val tk = tokenState
         if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
+            SyncManager.startNetworkMonitor(context)
             syncFromCloud(tk, savedServerUrl, minIntervalMs = 0L)
-            while (isActive) {
-                delay(30_000L)
-                val latestToday = LocalDate.now().toString()
-                if (latestToday != today) today = latestToday
-                syncFromCloud(tk, savedServerUrl, minIntervalMs = 25_000L)
-            }
-        }
-    }
-
-    // 4) Silent auto-sync whenever switching lists, opening timeline, or returning Home (8s cooldown)
-    LaunchedEffect(destination, showSettings) {
-        val tk = tokenState
-        if (tk != TOKEN_LOADING && !tk.isNullOrBlank() && !showSettings) {
-            syncFromCloud(tk, savedServerUrl, minIntervalMs = 8_000L)
         }
     }
 
@@ -599,56 +620,89 @@ private fun CloudToDoRoot(
     fun handleToggleComplete(task: TaskEntity) {
         val next = !task.isCompleted
         if (next && generalPrefs.playSoundOnComplete) SoundEffects.playComplete(context)
-        val updated = task.copy(isCompleted = next, syncStatus = "PENDING_PUSH")
+        val ts = maxOf(SyncManager.nowServerMs(), task.updatedAt + 1L)
+        val updated = task.copy(isCompleted = next, updatedAt = ts, syncStatus = "PENDING_PUSH")
         scope.launch {
             db.taskDao().upsert(updated)
             scheduleLocalAlarm(updated, notifyUser = false)
+            SyncManager.enqueueOp(
+                db,
+                "UPSERT_TASK",
+                task.id,
+                JSONObject().put("base_updated_at", task.updatedAt)
+            )
+            // Local recurrence spawn so repeating tasks work 100% offline with zero duplicate server spawns
+            if (next && !task.isCompleted && task.recurrenceRule != "none") {
+                val nextDueDate = RecurrenceHelper.computeNextDueDate(task.dueDate, task.recurrenceRule)
+                val nextId = UUID.randomUUID().toString()
+                val copiedSteps = task.parseSteps().map {
+                    TaskStepDto(id = UUID.randomUUID().toString(), title = it.title, isCompleted = false)
+                }
+                val spawned = task.copy(
+                    id = nextId,
+                    isCompleted = false,
+                    myDayDate = if (nextDueDate == today) today else null,
+                    dueDate = nextDueDate,
+                    stepsJson = TaskEntity.encodeSteps(copiedSteps),
+                    updatedAt = ts,
+                    syncStatus = "PENDING_PUSH"
+                )
+                db.taskDao().upsert(spawned)
+                scheduleLocalAlarm(spawned, notifyUser = false)
+                SyncManager.enqueueOp(db, "UPSERT_TASK", nextId)
+                copiedSteps.forEachIndexed { idx, st ->
+                    SyncManager.enqueueOp(
+                        db,
+                        "UPSERT_STEP",
+                        st.id,
+                        JSONObject()
+                            .put("task_id", nextId)
+                            .put("title", st.title)
+                            .put("is_completed", 0)
+                            .put("sort_order", idx.toLong())
+                            .put("updated_at", ts)
+                    )
+                }
+                toast("已完成重复任务，已自动生成下一期")
+            }
             MyDayWidget.refreshAll(context)
-            runCatching { CloudToDoApi.toggleComplete(savedServerUrl, activeToken, task.id, next) }
-                .onSuccess { spawned ->
-                    db.taskDao().upsert(updated.copy(syncStatus = "SYNCED"))
-                    if (spawned) {
-                        toast("已完成重复任务，已自动生成下一期")
-                        syncFromCloud(activeToken, savedServerUrl)
-                    }
-                }
-                .onFailure {
-                    SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", task.id, JSONObject().put("completed", next))
-                    toast("离线已保存，联网后将自动同步")
-                }
+            SyncManager.scheduleDebouncedSync(context)
         }
     }
 
     fun handleUpdateTask(updated: TaskEntity, notifyReminder: Boolean? = null) {
         val prev = allTasks.find { it.id == updated.id }
         val shouldNotify = notifyReminder ?: ((prev?.dueDate != updated.dueDate || prev?.dueTime != updated.dueTime) && !updated.dueTime.isNullOrBlank())
-        val pendingTask = updated.copy(syncStatus = "PENDING_PUSH")
+        val ts = maxOf(SyncManager.nowServerMs(), (prev?.updatedAt ?: updated.updatedAt) + 1L)
+        val pendingTask = updated.copy(updatedAt = ts, syncStatus = "PENDING_PUSH")
         scope.launch {
             db.taskDao().upsert(pendingTask)
             scheduleLocalAlarm(pendingTask, notifyUser = shouldNotify)
             MyDayWidget.refreshAll(context)
-            runCatching { CloudToDoApi.updateTask(savedServerUrl, activeToken, pendingTask) }
-                .onSuccess {
-                    db.taskDao().upsert(pendingTask.copy(syncStatus = "SYNCED"))
-                }
-                .onFailure {
-                    SyncManager.enqueueOp(db, "UPDATE_TASK", pendingTask.id)
-                    toast("离线已保存，联网后将自动同步")
-                }
+            val payload = JSONObject()
+            if (prev != null) payload.put("base_updated_at", prev.updatedAt)
+            SyncManager.enqueueOp(db, "UPSERT_TASK", pendingTask.id, payload)
+            SyncManager.scheduleDebouncedSync(context)
         }
     }
 
     fun handleDeleteTask(task: TaskEntity) {
         scope.launch {
+            val ts = maxOf(SyncManager.nowServerMs(), task.updatedAt + 1L)
             db.taskDao().deleteById(task.id)
             AlarmScheduler.cancelReminder(context, task.id)
             if (selectedTaskId == task.id) selectedTaskId = null
             MyDayWidget.refreshAll(context)
-            runCatching { CloudToDoApi.deleteTask(savedServerUrl, activeToken, task.id) }
-                .onFailure {
-                    SyncManager.enqueueOp(db, "DELETE_TASK", task.id)
-                    toast("离线已删除，联网后将自动同步")
-                }
+            SyncManager.enqueueOp(
+                db,
+                "DELETE_TASK",
+                task.id,
+                JSONObject()
+                    .put("updated_at", ts)
+                    .put("deleted_at", ts)
+                    .put("base_updated_at", task.updatedAt)
+            )
+            SyncManager.scheduleDebouncedSync(context)
         }
     }
 
@@ -702,12 +756,13 @@ private fun CloudToDoRoot(
                         },
                         onScanServerQr = ::launchServerQr,
                         onSyncNow = {
-                            syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L)
-                            toast("已在后台同步")
+                            syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L, force = true, notifyResult = true)
                         },
                         onRequestNotificationPermission = ::requestNotificationPermissionOrOpenSettings,
                         onLogout = {
                             scope.launch {
+                                SyncManager.clearAuthExpired()
+                                prefs.saveSyncCursor(0L)
                                 prefs.saveSession(null)
                                 db.pendingOpDao().clearAll()
                                 db.listDao().clearAll()
@@ -741,34 +796,67 @@ private fun CloudToDoRoot(
                         onToggleComplete = ::handleToggleComplete,
                         onDelete = ::handleDeleteTask,
                         onAddStep = { t, stepTitle ->
-                            val tempStep = TaskStepDto("temp-${System.currentTimeMillis()}", stepTitle, false)
-                            val optimisticSteps = t.parseSteps() + tempStep
+                            val ts = SyncManager.nowServerMs()
+                            val currentSteps = t.parseSteps()
+                            val newStep = TaskStepDto(UUID.randomUUID().toString(), stepTitle.trim(), false)
+                            val nextSteps = currentSteps + newStep
                             scope.launch {
-                                db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(optimisticSteps)))
+                                db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
                                 MyDayWidget.refreshAll(context)
-                                runCatching { CloudToDoApi.addStep(savedServerUrl, activeToken, t.id, stepTitle) }
-                                    .onSuccess { realStep ->
-                                        val fixed = optimisticSteps.map { if (it.id == tempStep.id) realStep else it }
-                                        db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(fixed)))
-                                    }
+                                SyncManager.enqueueOp(
+                                    db,
+                                    "UPSERT_STEP",
+                                    newStep.id,
+                                    JSONObject()
+                                        .put("task_id", t.id)
+                                        .put("title", newStep.title)
+                                        .put("is_completed", 0)
+                                        .put("sort_order", currentSteps.size.toLong())
+                                        .put("updated_at", ts)
+                                )
+                                SyncManager.scheduleDebouncedSync(context)
                             }
                         },
                         onToggleStep = { t, step ->
                             val nextDone = !step.isCompleted
                             if (nextDone && generalPrefs.playSoundOnComplete) SoundEffects.playComplete(context)
-                            val nextSteps = t.parseSteps().map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
+                            val ts = SyncManager.nowServerMs()
+                            val currentSteps = t.parseSteps()
+                            val sortOrder = currentSteps.indexOfFirst { it.id == step.id }.coerceAtLeast(0).toLong()
+                            val nextSteps = currentSteps.map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
                                 MyDayWidget.refreshAll(context)
-                                runCatching { CloudToDoApi.toggleStep(savedServerUrl, activeToken, step.id, nextDone) }
+                                SyncManager.enqueueOp(
+                                    db,
+                                    "UPSERT_STEP",
+                                    step.id,
+                                    JSONObject()
+                                        .put("task_id", t.id)
+                                        .put("title", step.title)
+                                        .put("is_completed", if (nextDone) 1 else 0)
+                                        .put("sort_order", sortOrder)
+                                        .put("updated_at", ts)
+                                )
+                                SyncManager.scheduleDebouncedSync(context)
                             }
                         },
                         onDeleteStep = { t, step ->
+                            val ts = SyncManager.nowServerMs()
                             val nextSteps = t.parseSteps().filterNot { it.id == step.id }
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
                                 MyDayWidget.refreshAll(context)
-                                runCatching { CloudToDoApi.deleteStep(savedServerUrl, activeToken, step.id) }
+                                SyncManager.enqueueOp(
+                                    db,
+                                    "DELETE_STEP",
+                                    step.id,
+                                    JSONObject()
+                                        .put("task_id", t.id)
+                                        .put("updated_at", ts)
+                                        .put("deleted_at", ts)
+                                )
+                                SyncManager.scheduleDebouncedSync(context)
                             }
                         }
                     )
@@ -809,18 +897,15 @@ private fun CloudToDoRoot(
                                 recurrenceRule = recurrence,
                                 myDayDate = if (date == today) today else null,
                                 creatorUsername = username,
+                                updatedAt = SyncManager.nowServerMs(),
                                 syncStatus = "PENDING_PUSH"
                             )
                             scope.launch {
                                 db.taskDao().upsert(item)
                                 scheduleLocalAlarm(item, notifyUser = !finalTime.isNullOrBlank())
                                 MyDayWidget.refreshAll(context)
-                                runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
-                                    .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
-                                    .onFailure {
-                                        SyncManager.enqueueOp(db, "CREATE_TASK", item.id)
-                                        toast("离线已保存，联网后将自动同步")
-                                    }
+                                SyncManager.enqueueOp(db, "UPSERT_TASK", item.id)
+                                SyncManager.scheduleDebouncedSync(context)
                             }
                         },
                         onRescheduleTask = { task, newTime ->
@@ -878,7 +963,7 @@ private fun CloudToDoRoot(
                         isCustomList = isCustom,
                         isDefaultList = latestList?.isDefault == true,
                         isShared = latestList?.shareEnabled == true || (latestList?.memberCount ?: 1) > 1,
-                        isSyncing = false,
+                        isSyncing = isSyncing,
                         initialAddBarOpen = openAddBarOnNextList,
                         tasks = filtered,
                         listNameById = listNameById,
@@ -941,45 +1026,57 @@ private fun CloudToDoRoot(
                             val src = latestList ?: return@ListDetailScreen
                             val srcTasks = allTasks.filter { !it.isCompleted && it.listId == src.id }
                             scope.launch {
-                                runCatching {
-                                    val copyName = "${src.name} 副本"
-                                    val created = CloudToDoApi.createList(
-                                        savedServerUrl,
-                                        activeToken,
-                                        copyName,
-                                        src.icon,
-                                        src.themeGradient
-                                    )
-                                    db.listDao().upsert(created)
-                                    srcTasks.forEach { t ->
-                                        val dupTask = t.copy(
-                                            id = UUID.randomUUID().toString(),
-                                            listId = created.id,
-                                            isCompleted = false,
-                                            stepsJson = "[]",
-                                            updatedAt = System.currentTimeMillis(),
-                                            syncStatus = "PENDING_PUSH"
-                                        )
-                                        db.taskDao().upsert(dupTask)
-                                        runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, dupTask) }
-                                            .onSuccess { db.taskDao().upsert(dupTask.copy(syncStatus = "SYNCED")) }
-                                            .onFailure { SyncManager.enqueueOp(db, "CREATE_TASK", dupTask.id) }
+                                val ts = SyncManager.nowServerMs()
+                                val created = ListEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    name = "${src.name} 副本",
+                                    icon = src.icon,
+                                    themeGradient = src.themeGradient,
+                                    isDefault = false,
+                                    updatedAt = ts
+                                )
+                                db.listDao().upsert(created)
+                                SyncManager.enqueueOp(db, "UPSERT_LIST", created.id)
+                                srcTasks.forEach { t ->
+                                    val dupTaskId = UUID.randomUUID().toString()
+                                    val copiedSteps = t.parseSteps().map {
+                                        TaskStepDto(id = UUID.randomUUID().toString(), title = it.title, isCompleted = false)
                                     }
-                                    MyDayWidget.refreshAll(context)
-                                    created
-                                }.onSuccess { created ->
-                                    toast("已复制生成「${created.name}」")
-                                    destination = SelectedDestination.CustomList(created)
-                                }.onFailure {
-                                    toast(it.message ?: "复制列表失败")
+                                    val dupTask = t.copy(
+                                        id = dupTaskId,
+                                        listId = created.id,
+                                        isCompleted = false,
+                                        stepsJson = TaskEntity.encodeSteps(copiedSteps),
+                                        updatedAt = ts,
+                                        syncStatus = "PENDING_PUSH"
+                                    )
+                                    db.taskDao().upsert(dupTask)
+                                    SyncManager.enqueueOp(db, "UPSERT_TASK", dupTaskId)
+                                    copiedSteps.forEachIndexed { idx, st ->
+                                        SyncManager.enqueueOp(
+                                            db,
+                                            "UPSERT_STEP",
+                                            st.id,
+                                            JSONObject()
+                                                .put("task_id", dupTaskId)
+                                                .put("title", st.title)
+                                                .put("is_completed", 0)
+                                                .put("sort_order", idx.toLong())
+                                                .put("updated_at", ts)
+                                        )
+                                    }
                                 }
+                                MyDayWidget.refreshAll(context)
+                                SyncManager.scheduleDebouncedSync(context)
+                                toast("已复制生成「${created.name}」")
+                                destination = SelectedDestination.CustomList(created)
                             }
                         },
                         onBack = {
                             openAddBarOnNextList = false
                             destination = null
                         },
-                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L, force = true, notifyResult = true) },
                         onOpenCalendar = {
                             timelineOriginListId = latestList?.id
                             openAddBarOnNextList = false
@@ -987,29 +1084,39 @@ private fun CloudToDoRoot(
                         },
                         onClearCompleted = { completedList ->
                             scope.launch {
+                                val ts = SyncManager.nowServerMs()
                                 completedList.forEach { task ->
                                     db.taskDao().deleteById(task.id)
                                     AlarmScheduler.cancelReminder(context, task.id)
                                     if (selectedTaskId == task.id) selectedTaskId = null
+                                    SyncManager.enqueueOp(
+                                        db,
+                                        "DELETE_TASK",
+                                        task.id,
+                                        JSONObject()
+                                            .put("updated_at", ts)
+                                            .put("deleted_at", ts)
+                                            .put("base_updated_at", task.updatedAt)
+                                    )
                                 }
                                 MyDayWidget.refreshAll(context)
-                                var failed = 0
-                                completedList.forEach { task ->
-                                    runCatching { CloudToDoApi.deleteTask(savedServerUrl, activeToken, task.id) }
-                                        .onFailure {
-                                            failed++
-                                            SyncManager.enqueueOp(db, "DELETE_TASK", task.id)
-                                        }
-                                }
-                                toast(if (failed == 0) "已清空 ${completedList.size} 条已完成任务" else "已本地清空，联网后将自动同步")
+                                SyncManager.scheduleDebouncedSync(context)
+                                toast("已清空 ${completedList.size} 条已完成任务")
                             }
                         },
                         onChangeTheme = { newTheme ->
                             if (latestList != null) {
                                 scope.launch {
-                                    db.listDao().upsert(latestList.copy(themeGradient = newTheme))
+                                    val ts = maxOf(SyncManager.nowServerMs(), latestList.updatedAt + 1L)
+                                    db.listDao().upsert(latestList.copy(themeGradient = newTheme, updatedAt = ts))
                                     MyDayWidget.refreshAll(context)
-                                    runCatching { CloudToDoApi.updateList(savedServerUrl, activeToken, latestList.id, theme = newTheme) }
+                                    SyncManager.enqueueOp(
+                                        db,
+                                        "UPSERT_LIST",
+                                        latestList.id,
+                                        JSONObject().put("base_updated_at", latestList.updatedAt)
+                                    )
+                                    SyncManager.scheduleDebouncedSync(context)
                                 }
                             }
                         },
@@ -1022,12 +1129,25 @@ private fun CloudToDoRoot(
                         onDeleteList = {
                             if (latestList != null) {
                                 scope.launch {
+                                    val ts = maxOf(SyncManager.nowServerMs(), latestList.updatedAt + 1L)
+                                    allTasks.filter { it.listId == latestList.id }.forEach { t ->
+                                        AlarmScheduler.cancelReminder(context, t.id)
+                                    }
+                                    db.taskDao().deleteByListId(latestList.id)
                                     db.listDao().deleteById(latestList.id)
                                     MyDayWidget.refreshAll(context)
                                     destination = null
-                                    runCatching { CloudToDoApi.deleteList(savedServerUrl, activeToken, latestList.id) }
-                                        .onSuccess { toast("已删除清单「${latestList.name}」") }
-                                        .onFailure { toast(it.message ?: "删除失败") }
+                                    SyncManager.enqueueOp(
+                                        db,
+                                        "DELETE_LIST",
+                                        latestList.id,
+                                        JSONObject()
+                                            .put("updated_at", ts)
+                                            .put("deleted_at", ts)
+                                            .put("base_updated_at", latestList.updatedAt)
+                                    )
+                                    SyncManager.scheduleDebouncedSync(context)
+                                    toast("已删除清单「${latestList.name}」")
                                 }
                             }
                         },
@@ -1054,17 +1174,14 @@ private fun CloudToDoRoot(
                                     dueTime = finalDueTime,
                                     recurrenceRule = recurrence,
                                     creatorUsername = username,
+                                    updatedAt = SyncManager.nowServerMs(),
                                     syncStatus = "PENDING_PUSH"
                                 )
                                 db.taskDao().upsert(item)
                                 scheduleLocalAlarm(item, notifyUser = !finalDueTime.isNullOrBlank())
                                 MyDayWidget.refreshAll(context)
-                                runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
-                                    .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
-                                    .onFailure {
-                                        SyncManager.enqueueOp(db, "CREATE_TASK", item.id)
-                                        toast("离线已保存，联网后将自动同步")
-                                    }
+                                SyncManager.enqueueOp(db, "UPSERT_TASK", item.id)
+                                SyncManager.scheduleDebouncedSync(context)
                             }
                         },
                         onToggleComplete = ::handleToggleComplete,
@@ -1083,8 +1200,17 @@ private fun CloudToDoRoot(
                         groups = groups,
                         tasks = allTasks,
                         showDueTodayInMyDay = generalPrefs.showDueTodayInMyDay,
-                        isSyncing = false,
-                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
+                        isSyncing = isSyncing,
+                        isOnline = isOnline,
+                        pendingCount = pendingCount,
+                        authExpired = authExpired,
+                        lastSyncAtMs = lastSyncAtMs,
+                        onReLoginClick = {
+                            reLoginError = null
+                            reLoginPassword = ""
+                            showReLoginDialog = true
+                        },
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L, force = true, notifyResult = true) },
                         onOpenSettings = {
                             serverInput = savedServerUrl
                             showSettings = true
@@ -1102,10 +1228,15 @@ private fun CloudToDoRoot(
                         onToggleGroupCollapse = { g ->
                             val next = !g.isCollapsed
                             scope.launch {
-                                db.listGroupDao().upsert(g.copy(isCollapsed = next))
-                                runCatching {
-                                    CloudToDoApi.updateGroup(savedServerUrl, activeToken, g.id, isCollapsed = next)
-                                }
+                                val ts = maxOf(SyncManager.nowServerMs(), g.updatedAt + 1L)
+                                db.listGroupDao().upsert(g.copy(isCollapsed = next, updatedAt = ts))
+                                SyncManager.enqueueOp(
+                                    db,
+                                    "UPSERT_GROUP",
+                                    g.id,
+                                    JSONObject().put("base_updated_at", g.updatedAt)
+                                )
+                                SyncManager.scheduleDebouncedSync(context)
                             }
                         },
                         onManageGroupLists = { g ->
@@ -1254,11 +1385,20 @@ private fun CloudToDoRoot(
                         val trimmed = name.trim()
                         if (trimmed.isNotEmpty()) {
                             scope.launch {
-                                runCatching {
-                                    CloudToDoApi.createList(savedServerUrl, activeToken, trimmed, icon, selectedTheme)
-                                }
-                                syncFromCloud(activeToken, savedServerUrl)
+                                val created = ListEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    name = trimmed,
+                                    icon = icon,
+                                    themeGradient = selectedTheme,
+                                    isDefault = false,
+                                    updatedAt = SyncManager.nowServerMs()
+                                )
+                                db.listDao().upsert(created)
+                                MyDayWidget.refreshAll(context)
+                                SyncManager.enqueueOp(db, "UPSERT_LIST", created.id)
+                                SyncManager.scheduleDebouncedSync(context)
                                 showNewListDialog = false
+                                toast("已创建列表「$trimmed」")
                             }
                         }
                     }
@@ -1347,18 +1487,16 @@ private fun CloudToDoRoot(
                     val trimmed = name.trim()
                     if (trimmed.isNotEmpty()) {
                         scope.launch {
-                            db.listDao().upsert(target.copy(name = trimmed, icon = icon, themeGradient = selectedTheme))
+                            val ts = maxOf(SyncManager.nowServerMs(), target.updatedAt + 1L)
+                            db.listDao().upsert(target.copy(name = trimmed, icon = icon, themeGradient = selectedTheme, updatedAt = ts))
                             MyDayWidget.refreshAll(context)
-                            runCatching {
-                                CloudToDoApi.updateList(
-                                    savedServerUrl,
-                                    activeToken,
-                                    target.id,
-                                    name = trimmed,
-                                    icon = icon,
-                                    theme = selectedTheme
-                                )
-                            }
+                            SyncManager.enqueueOp(
+                                db,
+                                "UPSERT_LIST",
+                                target.id,
+                                JSONObject().put("base_updated_at", target.updatedAt)
+                            )
+                            SyncManager.scheduleDebouncedSync(context)
                             editListTarget = null
                             toast("已更新清单")
                         }
@@ -1414,7 +1552,7 @@ private fun CloudToDoRoot(
                             runCatching { CloudToDoApi.joinSharedList(savedServerUrl, activeToken, code) }
                                 .onSuccess { joined ->
                                     toast("已加入「$joined」")
-                                    syncFromCloud(activeToken, savedServerUrl)
+                                    syncFromCloud(activeToken, savedServerUrl, force = true)
                                     showJoinDialog = false
                                 }
                                 .onFailure { toast(it.message ?: "共享码无效") }
@@ -1469,13 +1607,19 @@ private fun CloudToDoRoot(
                         if (trimmed.isNotEmpty()) {
                             showCreateGroupDialog = false
                             scope.launch {
-                                runCatching { CloudToDoApi.createGroup(savedServerUrl, activeToken, trimmed) }
-                                    .onSuccess { created ->
-                                        db.listGroupDao().upsert(created)
-                                        manageGroupIsNew = true
-                                        manageGroupTarget = created
-                                    }
-                                    .onFailure { toast(it.message ?: "创建分组失败") }
+                                val ts = SyncManager.nowServerMs()
+                                val created = ListGroupEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    name = trimmed,
+                                    isCollapsed = false,
+                                    sortOrder = ts,
+                                    updatedAt = ts
+                                )
+                                db.listGroupDao().upsert(created)
+                                SyncManager.enqueueOp(db, "UPSERT_GROUP", created.id)
+                                SyncManager.scheduleDebouncedSync(context)
+                                manageGroupIsNew = true
+                                manageGroupTarget = created
                             }
                         }
                     }
@@ -1534,9 +1678,16 @@ private fun CloudToDoRoot(
                         if (trimmed.isNotEmpty()) {
                             renameGroupTarget = null
                             scope.launch {
-                                db.listGroupDao().upsert(target.copy(name = trimmed))
-                                runCatching { CloudToDoApi.updateGroup(savedServerUrl, activeToken, target.id, name = trimmed) }
-                                    .onFailure { toast(it.message ?: "重命名失败") }
+                                val ts = maxOf(SyncManager.nowServerMs(), target.updatedAt + 1L)
+                                db.listGroupDao().upsert(target.copy(name = trimmed, updatedAt = ts))
+                                SyncManager.enqueueOp(
+                                    db,
+                                    "UPSERT_GROUP",
+                                    target.id,
+                                    JSONObject().put("base_updated_at", target.updatedAt)
+                                )
+                                SyncManager.scheduleDebouncedSync(context)
+                                toast("已重命名分组")
                             }
                         }
                     }
@@ -1583,13 +1734,15 @@ private fun CloudToDoRoot(
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         scope.launch {
-                                            if (inThisGroup) {
-                                                db.listDao().setGroupId(l.id, null)
-                                                runCatching { CloudToDoApi.removeListFromGroup(savedServerUrl, activeToken, target.id, l.id) }
-                                            } else {
-                                                db.listDao().setGroupId(l.id, target.id)
-                                                runCatching { CloudToDoApi.addListToGroup(savedServerUrl, activeToken, target.id, l.id) }
-                                            }
+                                            val nextGroupId = if (inThisGroup) null else target.id
+                                            db.listDao().setGroupId(l.id, nextGroupId)
+                                            SyncManager.enqueueOp(
+                                                db,
+                                                "SET_LIST_GROUP",
+                                                l.id,
+                                                JSONObject().put("group_id", nextGroupId ?: JSONObject.NULL)
+                                            )
+                                            SyncManager.scheduleDebouncedSync(context)
                                         }
                                     }
                                     .padding(horizontal = 4.dp, vertical = 10.dp),
@@ -1655,8 +1808,9 @@ private fun CloudToDoRoot(
                     scope.launch {
                         db.listDao().clearGroupId(target.id)
                         db.listGroupDao().deleteById(target.id)
-                        runCatching { CloudToDoApi.deleteGroup(savedServerUrl, activeToken, target.id) }
-                            .onFailure { toast(it.message ?: "取消分组失败") }
+                        SyncManager.enqueueOp(db, "DELETE_GROUP", target.id)
+                        SyncManager.scheduleDebouncedSync(context)
+                        toast("已取消分组「${target.name}」")
                     }
                 }) {
                     Text("取消分组", color = AppColors.Danger, fontWeight = FontWeight.SemiBold)
@@ -1665,6 +1819,73 @@ private fun CloudToDoRoot(
             dismissButton = {
                 TextButton(onClick = { ungroupConfirmTarget = null }) {
                     Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    // In-place Re-Login Dialog on HTTP 401 (never wipes local Room cache or pending_ops)
+    if (showReLoginDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!reLoginLoading) showReLoginDialog = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("重新登录以同步", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "账号「$username」的登录凭证已失效。你的本地数据与待同步修改仍完整保留，输入密码后将自动恢复同步。",
+                        color = AppColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = reLoginPassword,
+                        onValueChange = { reLoginPassword = it },
+                        label = { Text("登录密码", color = AppColors.TextSecondary) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AppColors.AccentBlue,
+                            unfocusedBorderColor = AppColors.Divider,
+                            focusedTextColor = AppColors.TextPrimary,
+                            unfocusedTextColor = AppColors.TextPrimary
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!reLoginError.isNullOrBlank()) {
+                        Text(reLoginError!!, color = AppColors.Danger, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !reLoginLoading && reLoginPassword.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = AppColors.OnAccent),
+                    onClick = {
+                        scope.launch {
+                            reLoginLoading = true
+                            reLoginError = null
+                            try {
+                                val res = CloudToDoApi.login(savedServerUrl, username, reLoginPassword)
+                                prefs.saveSession(res.token, res.userId, res.username)
+                                SyncManager.clearAuthExpired()
+                                showReLoginDialog = false
+                                reLoginPassword = ""
+                                syncFromCloud(res.token, savedServerUrl, force = true, notifyResult = true)
+                            } catch (e: Exception) {
+                                reLoginError = e.message ?: "登录失败"
+                            } finally {
+                                reLoginLoading = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (reLoginLoading) "登录中..." else "登录并同步")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !reLoginLoading, onClick = { showReLoginDialog = false }) {
+                    Text("稍后再说", color = AppColors.TextSecondary)
                 }
             }
         )

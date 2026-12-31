@@ -519,7 +519,7 @@ class RefreshWidgetAction : ActionCallback {
         val token = runCatching { prefs.token.first() }.getOrNull()
         val serverUrl = runCatching { prefs.serverUrl.first() }.getOrNull()
         if (!token.isNullOrBlank() && !serverUrl.isNullOrBlank()) {
-            SyncManager.syncAll(context, serverUrl, token)
+            SyncManager.syncAll(context, serverUrl, token, force = true)
         } else {
             MyDayWidget.refreshAll(context)
         }
@@ -533,28 +533,65 @@ class CompleteTaskWidgetAction : ActionCallback {
         val prefs = ServerPrefs(context)
         val task = db.taskDao().getById(taskId) ?: return
         val nextCompleted = !task.isCompleted
+        val ts = maxOf(SyncManager.nowServerMs(), task.updatedAt + 1L)
         if (nextCompleted) {
             val playSound = runCatching { prefs.generalPrefs.first().playSoundOnComplete }.getOrDefault(true)
             if (playSound) SoundEffects.playComplete(context)
             AlarmScheduler.cancelReminder(context, taskId)
         }
-        val updated = task.copy(isCompleted = nextCompleted, syncStatus = "PENDING_PUSH")
+        val updated = task.copy(isCompleted = nextCompleted, updatedAt = ts, syncStatus = "PENDING_PUSH")
         db.taskDao().upsert(updated)
-        MyDayWidget.refreshAll(context)
+        SyncManager.enqueueOp(
+            db,
+            "UPSERT_TASK",
+            taskId,
+            JSONObject().put("base_updated_at", task.updatedAt)
+        )
 
-        val token = runCatching { prefs.token.first() }.getOrNull()
-        val serverUrl = runCatching { prefs.serverUrl.first() }.getOrNull()
-        if (!token.isNullOrBlank() && !serverUrl.isNullOrBlank()) {
-            runCatching { CloudToDoApi.toggleComplete(serverUrl, token, taskId, nextCompleted) }
-                .onSuccess { spawned ->
-                    if (spawned) SyncManager.syncAll(context, serverUrl, token)
-                }
-                .onFailure {
-                    SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", taskId, JSONObject().put("completed", nextCompleted))
-                }
-        } else {
-            SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", taskId, JSONObject().put("completed", nextCompleted))
+        // Local recurrence spawn so repeating tasks complete cleanly offline from widgets too
+        if (nextCompleted && !task.isCompleted && task.recurrenceRule != "none") {
+            val nextDueDate = com.cloudtodo.util.RecurrenceHelper.computeNextDueDate(task.dueDate, task.recurrenceRule)
+            val nextId = java.util.UUID.randomUUID().toString()
+            val today = java.time.LocalDate.now().toString()
+            val origSteps = task.parseSteps()
+            val copiedSteps = origSteps.map {
+                com.cloudtodo.data.TaskStepDto(
+                    id = java.util.UUID.randomUUID().toString(),
+                    title = it.title,
+                    isCompleted = false
+                )
+            }
+            val spawned = task.copy(
+                id = nextId,
+                isCompleted = false,
+                myDayDate = if (nextDueDate == today) today else null,
+                dueDate = nextDueDate,
+                stepsJson = TaskEntity.encodeSteps(copiedSteps),
+                updatedAt = ts,
+                syncStatus = "PENDING_PUSH"
+            )
+            db.taskDao().upsert(spawned)
+            AlarmScheduler.computeLocalTriggerMillis(spawned.dueDate, spawned.dueTime)?.let { trigger ->
+                AlarmScheduler.scheduleTaskReminder(context, spawned.id, spawned.title, trigger)
+            }
+            SyncManager.enqueueOp(db, "UPSERT_TASK", nextId)
+            copiedSteps.forEachIndexed { idx, st ->
+                SyncManager.enqueueOp(
+                    db,
+                    "UPSERT_STEP",
+                    st.id,
+                    JSONObject()
+                        .put("task_id", nextId)
+                        .put("title", st.title)
+                        .put("is_completed", 0)
+                        .put("sort_order", idx.toLong())
+                        .put("updated_at", ts)
+                )
+            }
         }
+
+        MyDayWidget.refreshAll(context)
+        SyncManager.scheduleDebouncedSync(context, SyncManager.WIDGET_DEBOUNCE_MS)
     }
 }
 
@@ -563,19 +600,17 @@ class ToggleImportantWidgetAction : ActionCallback {
         val taskId = parameters[TASK_ID_KEY] ?: return
         val db = LocalDatabase.get(context)
         val task = db.taskDao().getById(taskId) ?: return
-        val updated = task.copy(isImportant = !task.isImportant, syncStatus = "PENDING_PUSH")
+        val ts = maxOf(SyncManager.nowServerMs(), task.updatedAt + 1L)
+        val updated = task.copy(isImportant = !task.isImportant, updatedAt = ts, syncStatus = "PENDING_PUSH")
         db.taskDao().upsert(updated)
+        SyncManager.enqueueOp(
+            db,
+            "UPSERT_TASK",
+            taskId,
+            JSONObject().put("base_updated_at", task.updatedAt)
+        )
         MyDayWidget.refreshAll(context)
-
-        val prefs = ServerPrefs(context)
-        val token = runCatching { prefs.token.first() }.getOrNull()
-        val serverUrl = runCatching { prefs.serverUrl.first() }.getOrNull()
-        if (!token.isNullOrBlank() && !serverUrl.isNullOrBlank()) {
-            runCatching { CloudToDoApi.updateTask(serverUrl, token, updated) }
-                .onFailure { SyncManager.enqueueOp(db, "UPDATE_TASK", taskId) }
-        } else {
-            SyncManager.enqueueOp(db, "UPDATE_TASK", taskId)
-        }
+        SyncManager.scheduleDebouncedSync(context, SyncManager.WIDGET_DEBOUNCE_MS)
     }
 }
 

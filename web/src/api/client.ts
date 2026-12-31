@@ -1,4 +1,7 @@
+import type { User } from '../types.ts';
+
 const TOKEN_KEY = 'cloudtodo_token';
+const USER_KEY = 'cloudtodo_user';
 const SERVER_KEY = 'cloudtodo_server_url';
 
 export function getToken(): string | null {
@@ -8,6 +11,22 @@ export function getToken(): string | null {
 export function setToken(token: string | null): void {
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function getCachedUser(): User | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as User;
+    return parsed && typeof parsed.username === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedUser(user: User | null): void {
+  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+  else localStorage.removeItem(USER_KEY);
 }
 
 export function getServerUrl(): string {

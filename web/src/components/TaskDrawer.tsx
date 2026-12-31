@@ -6,12 +6,12 @@ type Props = {
   task: TaskItem;
   lists: TodoList[];
   onClose: () => void;
-  onUpdate: (taskId: string, patch: Partial<TaskItem>) => Promise<void>;
-  onToggleComplete: (taskId: string) => Promise<void>;
-  onDelete: (taskId: string) => Promise<void>;
-  onAddStep: (taskId: string, title: string) => Promise<void>;
-  onToggleStep: (stepId: string, completed: boolean) => Promise<void>;
-  onDeleteStep: (stepId: string) => Promise<void>;
+  onUpdate: (taskId: string, patch: Partial<TaskItem>) => Promise<void> | void;
+  onToggleComplete: (taskId: string) => Promise<void> | void;
+  onDelete: (taskId: string) => Promise<void> | void | boolean;
+  onAddStep: (taskId: string, title: string) => Promise<void> | void;
+  onToggleStep: (stepId: string, completed: boolean) => Promise<void> | void;
+  onDeleteStep: (stepId: string) => Promise<void> | void;
 };
 
 export function TaskDrawer({

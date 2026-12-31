@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Lock, ShieldCheck, UserPlus } from 'lucide-react';
-import { apiFetch, getServerUrl, setServerUrl, setToken } from '../api/client.ts';
+import { apiFetch, getServerUrl, setCachedUser, setServerUrl, setToken } from '../api/client.ts';
 import type { User } from '../types.ts';
 
 type Props = {
@@ -58,6 +58,7 @@ export function AuthView({ onAuthed }: Props) {
         });
       }
       setToken(res.token);
+      setCachedUser(res.user);
       onAuthed(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败');

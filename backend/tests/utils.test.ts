@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { hashPassword, verifyPassword, createBearerToken, sha256Hex } from '../src/utils/crypto.ts';
 import { computeNextDueDate, computeReminderAt } from '../src/utils/recurrence.ts';
 import { generateShareCode, generateInviteCode, normalizeCode } from '../src/utils/shareCode.ts';
+import { clampDurationMinutes, normalizeRecurrenceRule, shouldApplyLww } from '../src/utils/sync.ts';
 
 test('PBKDF2 password hashing and verification', async () => {
   const { hash, salt } = await hashPassword('StrongPass!2026');
@@ -40,4 +41,21 @@ test('Share code and invite code format', () => {
   const ic = generateInviteCode();
   assert.match(ic, /^CTD-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
   assert.equal(normalizeCode('  k7m9p2 '), 'K7M9P2');
+});
+
+test('LWW conflict resolution and sync normalization', () => {
+  // Missing row on server -> always apply
+  assert.equal(shouldApplyLww(undefined, 100, undefined, 200), true);
+  // Client edited from latest server snapshot even with slow client clock -> apply
+  assert.equal(shouldApplyLww(1000, 500, 1000, 1100), true);
+  // Concurrent server edit newer than client base, and client clock older -> skip
+  assert.equal(shouldApplyLww(1200, 1100, 1000, 1300), false);
+  // Concurrent server edit, client clock newer -> apply
+  assert.equal(shouldApplyLww(1200, 1250, 1000, 1300), true);
+  // Validation helpers
+  assert.equal(normalizeRecurrenceRule('weekly'), 'weekly');
+  assert.equal(normalizeRecurrenceRule('invalid'), 'none');
+  assert.equal(clampDurationMinutes(5), 15);
+  assert.equal(clampDurationMinutes(999), 480);
+  assert.equal(clampDurationMinutes(undefined, 60), 60);
 });

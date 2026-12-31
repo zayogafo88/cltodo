@@ -253,17 +253,15 @@ private fun WidgetQuickAddOverlay(
             }
             MyDayWidget.refreshAll(context)
             val listName = lists.find { it.id == targetListId }?.name ?: "任务"
-            Toast.makeText(context, "已添加至「$listName」", Toast.LENGTH_SHORT).show()
-
-            val token = runCatching { prefs.token.first() }.getOrNull()
-            val serverUrl = runCatching { prefs.serverUrl.first() }.getOrNull()
-            if (!token.isNullOrBlank() && !serverUrl.isNullOrBlank()) {
-                runCatching { CloudToDoApi.createTask(serverUrl, token, finalTask) }
-                    .onSuccess { db.taskDao().upsert(finalTask.copy(syncStatus = "SYNCED")) }
-                    .onFailure { SyncManager.enqueueOp(db, "CREATE_TASK", finalTask.id) }
+            val toastMsg = if (SyncManager.isNetworkAvailable(context)) {
+                "已添加至「$listName」"
             } else {
-                SyncManager.enqueueOp(db, "CREATE_TASK", finalTask.id)
+                "离线已保存至「$listName」，联网后同步"
             }
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+
+            SyncManager.enqueueOp(db, "UPSERT_TASK", finalTask.id)
+            SyncManager.scheduleDebouncedSync(context, SyncManager.WIDGET_DEBOUNCE_MS)
         }
     }
 
