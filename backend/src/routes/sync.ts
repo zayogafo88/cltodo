@@ -90,6 +90,18 @@ syncRoutes.post('/', async (c) => {
   const push = body.push ?? {};
   const db = c.env.DB;
 
+  const LOCAL_DEFAULT_LIST_ID = 'local-default';
+  let resolvedDefaultListId: string | null | undefined = undefined;
+  async function getUserDefaultListId(): Promise<string | null> {
+    if (resolvedDefaultListId !== undefined) return resolvedDefaultListId;
+    const row = await db
+      .prepare(`SELECT id FROM lists WHERE owner_id = ?1 AND is_default = 1 AND deleted_at IS NULL LIMIT 1`)
+      .bind(user.id)
+      .first<{ id: string }>();
+    resolvedDefaultListId = row?.id ?? null;
+    return resolvedDefaultListId;
+  }
+
   let applied = 0;
 
   // 1. Groups (create / update)
@@ -127,7 +139,7 @@ syncRoutes.post('/', async (c) => {
 
   // 2. Lists (create / update / soft-delete)
   for (const l of push.lists ?? []) {
-    if (!l?.id) continue;
+    if (!l?.id || l.id === LOCAL_DEFAULT_LIST_ID) continue;
     const existing = await db
       .prepare(
         `SELECT id, owner_id, name, icon, theme_color, theme_gradient, is_default, sort_order, updated_at, deleted_at
@@ -214,7 +226,7 @@ syncRoutes.post('/', async (c) => {
 
   // 3. Group assignments
   for (const ga of push.group_assignments ?? []) {
-    if (!ga?.list_id) continue;
+    if (!ga?.list_id || ga.list_id === LOCAL_DEFAULT_LIST_ID) continue;
     const member = await db
       .prepare(
         `SELECT l.is_default FROM list_members m
@@ -259,16 +271,18 @@ syncRoutes.post('/', async (c) => {
   // 5. Tasks (create / update / soft-delete)
   for (const t of push.tasks ?? []) {
     if (!t?.id) continue;
+    const resolvedListId =
+      t.list_id === LOCAL_DEFAULT_LIST_ID ? (await getUserDefaultListId()) ?? undefined : t.list_id;
     const existing = await db.prepare(`SELECT * FROM tasks WHERE id = ?1`).bind(t.id).first<Record<string, unknown>>();
 
     if (!existing) {
-      if (t.deleted_at || !t.list_id) continue;
+      if (t.deleted_at || !resolvedListId) continue;
       const member = await db
         .prepare(
           `SELECT 1 FROM list_members m INNER JOIN lists l ON l.id = m.list_id
            WHERE m.list_id = ?1 AND m.user_id = ?2 AND l.deleted_at IS NULL`
         )
-        .bind(t.list_id, user.id)
+        .bind(resolvedListId, user.id)
         .first();
       if (!member) continue;
       const title = (t.title ?? '').trim();
@@ -294,7 +308,7 @@ syncRoutes.post('/', async (c) => {
           )
           .bind(
             t.id,
-            t.list_id,
+            resolvedListId,
             user.id,
             title,
             t.note ?? '',
@@ -329,13 +343,13 @@ syncRoutes.post('/', async (c) => {
       .first();
     if (!hasCurrentAccess) continue;
 
-    if (t.list_id && t.list_id !== currentListId) {
+    if (resolvedListId && resolvedListId !== currentListId) {
       const hasTargetAccess = await db
         .prepare(
           `SELECT 1 FROM list_members m INNER JOIN lists l ON l.id = m.list_id
            WHERE m.list_id = ?1 AND m.user_id = ?2 AND l.deleted_at IS NULL`
         )
-        .bind(t.list_id, user.id)
+        .bind(resolvedListId, user.id)
         .first();
       if (!hasTargetAccess) continue;
     }
@@ -353,7 +367,7 @@ syncRoutes.post('/', async (c) => {
       continue;
     }
 
-    const nextListId = t.list_id ?? currentListId;
+    const nextListId = resolvedListId ?? currentListId;
     const nextTitle = t.title !== undefined ? t.title.trim() || String(existing.title) : String(existing.title);
     const nextNote = t.note !== undefined ? t.note : String(existing.note ?? '');
     const nextCompleted = t.is_completed !== undefined ? (t.is_completed ? 1 : 0) : Number(existing.is_completed ?? 0);

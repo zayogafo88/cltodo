@@ -6,6 +6,7 @@ import { computeNextDueDate, generateUuid } from '../utils/recurrence.ts';
 
 const STORE_KEY = 'ctd_local_store_v1';
 
+export const LOCAL_DEFAULT_LIST_ID = 'local-default';
 export const SYNC_DEBOUNCE_MS = 30_000;
 export const RESUME_COOLDOWN_MS = 5 * 60_000;
 export const RECONNECT_COOLDOWN_MS = 60_000;
@@ -1297,13 +1298,42 @@ export function useLocalStore(options: {
     setSyncStatus('idle');
   }, [clearDebounce]);
 
+  const ensureGuestDefaultList = useCallback(() => {
+    commit((prev) => {
+      if (prev.lists.some((l) => l.is_default)) return prev;
+      const now = Date.now();
+      const defaultList: TodoList = {
+        id: LOCAL_DEFAULT_LIST_ID,
+        owner_id: 'guest',
+        name: '任务',
+        icon: '📥',
+        theme_color: '#334155',
+        theme_gradient: 'theme-graphite',
+        is_default: 1,
+        share_enabled: 0,
+        share_code: null,
+        sort_order: 0,
+        group_id: null,
+        my_role: 'owner',
+        member_count: 1,
+        updated_at: now,
+      };
+      return {
+        ...prev,
+        lists: [defaultList, ...prev.lists],
+      };
+    });
+  }, [commit]);
+
   const onReauthenticated = useCallback(
     (nextUser: User) => {
       authExpiredRef.current = false;
       setAuthExpired(false);
       setCachedUser(nextUser);
-      if (storeRef.current.userId && storeRef.current.userId !== nextUser.id) {
-        // Different user logged in -> clear old user's local store before fresh pull
+      const prevUserId = storeRef.current.userId;
+      // Only wipe local store if switching between two DIFFERENT real cloud accounts;
+      // upgrading from guest / empty local mode preserves all local tasks/lists/groups to merge into cloud!
+      if (prevUserId && prevUserId !== 'guest' && prevUserId !== nextUser.id) {
         const fresh = emptyStore(nextUser.id);
         storeRef.current = fresh;
         setStore(fresh);
@@ -1327,6 +1357,7 @@ export function useLocalStore(options: {
     syncStatus,
     authExpired,
     syncNow,
+    ensureGuestDefaultList,
     createTask,
     updateTask,
     toggleComplete,

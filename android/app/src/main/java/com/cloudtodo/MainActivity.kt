@@ -279,11 +279,14 @@ private fun CloudToDoRoot(
     val savedServerUrl by prefs.serverUrl.collectAsState(initial = BuildConfig.DEFAULT_SERVER_URL)
     val generalPrefs by prefs.generalPrefs.collectAsState(initial = GeneralPrefs())
     val tokenState by prefs.token.collectAsState(initial = TOKEN_LOADING)
+    val guestMode by prefs.guestMode.collectAsState(initial = false)
     val userId by prefs.userId.collectAsState(initial = "")
     val username by prefs.username.collectAsState(initial = "")
     val lists by db.listDao().observeLists().collectAsState(initial = emptyList())
     val groups by db.listGroupDao().observeGroups().collectAsState(initial = emptyList())
     val allTasks by db.taskDao().observeAll().collectAsState(initial = emptyList())
+
+    var showLoginFromGuest by remember { mutableStateOf(false) }
 
     var serverInput by remember(savedServerUrl) { mutableStateOf(savedServerUrl) }
     var destination by remember { mutableStateOf<SelectedDestination?>(null) }
@@ -569,7 +572,26 @@ private fun CloudToDoRoot(
         }
     }
 
-    if (tokenState.isNullOrBlank()) {
+    // Ensure a local default list exists when operating in unauthenticated local-only mode
+    LaunchedEffect(guestMode, tokenState) {
+        if (guestMode && tokenState.isNullOrBlank()) {
+            val currentLists = db.listDao().getAllSnapshot()
+            if (currentLists.none { it.isDefault }) {
+                db.listDao().upsert(
+                    ListEntity(
+                        id = "local-default",
+                        name = "任务",
+                        icon = "📥",
+                        themeGradient = "theme-graphite",
+                        isDefault = true
+                    )
+                )
+                MyDayWidget.refreshAll(context)
+            }
+        }
+    }
+
+    if ((tokenState.isNullOrBlank() && !guestMode) || showLoginFromGuest) {
         AuthScreen(
             serverUrl = serverInput,
             onServerUrlChange = { serverInput = it },
@@ -583,7 +605,10 @@ private fun CloudToDoRoot(
                         prefs.saveServerUrl(url)
                         val res = CloudToDoApi.login(url, user, pwd)
                         prefs.saveSession(res.token, res.userId, res.username)
-                        syncFromCloud(res.token, url)
+                        prefs.setGuestMode(false)
+                        showLoginFromGuest = false
+                        SyncManager.clearAuthExpired()
+                        syncFromCloud(res.token, url, force = true, notifyResult = true)
                     } catch (e: Exception) {
                         authError = e.message ?: "登录失败"
                     } finally {
@@ -600,7 +625,10 @@ private fun CloudToDoRoot(
                         prefs.saveServerUrl(url)
                         val res = CloudToDoApi.register(url, user, pwd, invite)
                         prefs.saveSession(res.token, res.userId, res.username)
-                        syncFromCloud(res.token, url)
+                        prefs.setGuestMode(false)
+                        showLoginFromGuest = false
+                        SyncManager.clearAuthExpired()
+                        syncFromCloud(res.token, url, force = true, notifyResult = true)
                     } catch (e: Exception) {
                         authError = e.message ?: "注册失败"
                     } finally {
@@ -608,13 +636,36 @@ private fun CloudToDoRoot(
                     }
                 }
             },
+            onUseOffline = if (!showLoginFromGuest) {
+                {
+                    scope.launch {
+                        prefs.setGuestMode(true)
+                        if (db.listDao().getAllSnapshot().none { it.isDefault }) {
+                            db.listDao().upsert(
+                                ListEntity(
+                                    id = "local-default",
+                                    name = "任务",
+                                    icon = "📥",
+                                    themeGradient = "theme-graphite",
+                                    isDefault = true
+                                )
+                            )
+                            MyDayWidget.refreshAll(context)
+                        }
+                    }
+                }
+            } else null,
+            onCancel = if (showLoginFromGuest) {
+                { showLoginFromGuest = false }
+            } else null,
             isLoading = authLoading,
             errorMessage = authError
         )
         return
     }
 
-    val activeToken = tokenState!!
+    val isGuest = tokenState.isNullOrBlank() && guestMode
+    val activeToken = tokenState.orEmpty()
     val activeTask = selectedTaskId?.let { id -> allTasks.find { it.id == id } }
 
     fun handleToggleComplete(task: TaskEntity) {
@@ -735,6 +786,11 @@ private fun CloudToDoRoot(
                         themeMode = themeMode,
                         generalPrefs = generalPrefs,
                         isSyncing = isSyncing,
+                        isGuest = isGuest,
+                        onLoginClick = {
+                            showSettings = false
+                            showLoginFromGuest = true
+                        },
                         onBack = { showSettings = false },
                         onSelectThemeMode = { mode ->
                             scope.launch { prefs.saveThemeMode(mode) }
@@ -1204,13 +1260,21 @@ private fun CloudToDoRoot(
                         isOnline = isOnline,
                         pendingCount = pendingCount,
                         authExpired = authExpired,
+                        isGuest = isGuest,
                         lastSyncAtMs = lastSyncAtMs,
                         onReLoginClick = {
-                            reLoginError = null
-                            reLoginPassword = ""
-                            showReLoginDialog = true
+                            if (isGuest) {
+                                showLoginFromGuest = true
+                            } else {
+                                reLoginError = null
+                                reLoginPassword = ""
+                                showReLoginDialog = true
+                            }
                         },
-                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L, force = true, notifyResult = true) },
+                        onRefresh = {
+                            if (isGuest) showLoginFromGuest = true
+                            else syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L, force = true, notifyResult = true)
+                        },
                         onOpenSettings = {
                             serverInput = savedServerUrl
                             showSettings = true

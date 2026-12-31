@@ -96,6 +96,7 @@ fun HomeScreen(
     isOnline: Boolean = true,
     pendingCount: Int = 0,
     authExpired: Boolean = false,
+    isGuest: Boolean = false,
     lastSyncAtMs: Long = 0L,
     onReLoginClick: () -> Unit = {},
     onRefresh: () -> Unit,
@@ -214,6 +215,7 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.size(12.dp))
                 val syncText = when {
+                    isGuest -> "本地模式 · 点此登录同步"
                     authExpired -> "登录已过期 · 点此重登"
                     !isOnline && pendingCount > 0 -> "离线 · 待同步 $pendingCount 项"
                     !isOnline -> "离线模式"
@@ -226,6 +228,7 @@ fun HomeScreen(
                     else -> serverUrl.removePrefix("https://").removePrefix("http://")
                 }
                 val syncColor = when {
+                    isGuest -> AppColors.AccentBlue
                     authExpired || pendingCount > 0 -> Color(0xFFD97706)
                     !isOnline -> AppColors.TextMuted
                     isSyncing -> AppColors.AccentBlue
@@ -234,7 +237,7 @@ fun HomeScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = username.ifBlank { "CloudToDo" },
+                        text = if (isGuest) "本地离线用户" else username.ifBlank { "CloudToDo" },
                         fontWeight = FontWeight.Medium,
                         fontSize = 16.sp,
                         color = AppColors.TextPrimary
@@ -246,11 +249,11 @@ fun HomeScreen(
                     )
                 }
                 Box {
-                    IconButton(onClick = { if (authExpired) onReLoginClick() else onRefresh() }) {
+                    IconButton(onClick = { if (authExpired || isGuest) onReLoginClick() else onRefresh() }) {
                         Icon(
                             Icons.Outlined.Sync,
                             contentDescription = "同步",
-                            tint = if (authExpired || pendingCount > 0) Color(0xFFD97706) else AppColors.TextSecondary,
+                            tint = if (isGuest) AppColors.AccentBlue else if (authExpired || pendingCount > 0) Color(0xFFD97706) else AppColors.TextSecondary,
                             modifier = Modifier.size(22.dp)
                         )
                     }

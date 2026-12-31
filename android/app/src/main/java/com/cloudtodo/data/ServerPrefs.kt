@@ -40,6 +40,7 @@ class ServerPrefs(private val context: Context) {
     private val keyFontScale = floatPreferencesKey("font_scale")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyWidgetScope = stringPreferencesKey("widget_scope")
+    private val keyGuestMode = booleanPreferencesKey("guest_mode")
 
     // General Microsoft To Do settings
     private val keyAddTaskAtTop = booleanPreferencesKey("pref_add_task_at_top")
@@ -56,6 +57,7 @@ class ServerPrefs(private val context: Context) {
     }
 
     val token: Flow<String?> = context.dataStore.data.map { prefs -> prefs[keyToken] }
+    val guestMode: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[keyGuestMode] ?: false }
     val userId: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyUserId] ?: "" }
     val username: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyUsername] ?: "" }
     val syncCursor: Flow<Long> = context.dataStore.data.map { prefs -> prefs[keySyncCursor] ?: 0L }
@@ -139,6 +141,10 @@ class ServerPrefs(private val context: Context) {
                 it[keyUsername] = username
             }
         }
+    }
+
+    suspend fun setGuestMode(enabled: Boolean) {
+        context.dataStore.edit { it[keyGuestMode] = enabled }
     }
 
     suspend fun saveSyncCursor(cursor: Long) {

@@ -5,11 +5,13 @@ import type { User } from '../types.ts';
 
 type Props = {
   onAuthed: (user: User) => void;
+  onUseOffline?: () => void;
+  onCancel?: () => void;
 };
 
 type Tab = 'login' | 'register' | 'setup';
 
-export function AuthView({ onAuthed }: Props) {
+export function AuthView({ onAuthed, onUseOffline, onCancel }: Props) {
   const [tab, setTab] = useState<Tab>('login');
   const [adminInitialized, setAdminInitialized] = useState(true);
   const [allowPublicReg, setAllowPublicReg] = useState(false);
@@ -182,6 +184,16 @@ export function AuthView({ onAuthed }: Props) {
           >
             {loading ? '提交中...' : tab === 'setup' ? '初始化唯一管理员' : tab === 'register' ? '注册并登录' : '登录'}
           </button>
+
+          {(onUseOffline || onCancel) && (
+            <button
+              type="button"
+              onClick={onCancel ?? onUseOffline}
+              className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
+            >
+              {onCancel ? '返回继续离线使用' : '不登录，先离线使用（数据存本地，随时登录同步）'}
+            </button>
+          )}
         </form>
       </div>
     </div>

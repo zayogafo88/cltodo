@@ -49,6 +49,8 @@ fun AuthScreen(
     onScanQr: () -> Unit,
     onLogin: (username: String, password: String) -> Unit,
     onRegister: (username: String, password: String, inviteCode: String) -> Unit,
+    onUseOffline: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null,
     isLoading: Boolean,
     errorMessage: String?
 ) {
@@ -202,6 +204,18 @@ fun AuthScreen(
                     CircularProgressIndicator(color = AppColors.OnAccent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
                     Text(if (isRegister) "注册并登录" else "登录 CloudToDo", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (onCancel != null || onUseOffline != null) {
+                TextButton(
+                    onClick = { (onCancel ?: onUseOffline)?.invoke() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (onCancel != null) "返回继续离线使用" else "不登录，先离线使用（数据存本地，随时登录同步）",
+                        fontSize = 13.sp,
+                        color = AppColors.TextSecondary
+                    )
                 }
             }
         }

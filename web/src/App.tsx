@@ -69,9 +69,16 @@ const SMART_META: Record<SmartViewKey, { name: string; icon: string; theme: stri
 
 const LIST_ICON_CHOICES = ['📋', '🏠', '🛒', '💼', '📚', '💪', '✈️', '💡', '🎯', '🎵', '🍔', '⚡'];
 
+const GUEST_MODE_KEY = 'cloudtodo_guest_mode';
+const GUEST_USER: User = { id: 'guest', username: '本地离线用户', role: 'user', is_active: 1 };
+
 export default function App() {
+  const [guestMode, setGuestMode] = useState<boolean>(() => localStorage.getItem(GUEST_MODE_KEY) === '1');
+  const [showGuestAuth, setShowGuestAuth] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(() => {
-    if (!getToken()) return null;
+    if (!getToken()) {
+      return localStorage.getItem(GUEST_MODE_KEY) === '1' ? GUEST_USER : null;
+    }
     const cached = getCachedUser();
     if (cached) return cached;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -299,9 +306,21 @@ export default function App() {
   }, [tasks, sortPref, prefs.addTaskAtTop, prefs.moveStarredToTop]);
   const completedTasks = useMemo(() => tasks.filter((t) => Boolean(t.is_completed)), [tasks]);
 
+  const isGuest = !getToken() && guestMode;
+
+  useEffect(() => {
+    if (isGuest) {
+      store.ensureGuestDefaultList();
+    }
+  }, [isGuest, store.ensureGuestDefaultList]);
+
   // --- Manual Sync & Re-Login ---
 
   async function handleManualSync() {
+    if (isGuest) {
+      setShowGuestAuth(true);
+      return;
+    }
     if (!store.isOnline) {
       showToast('当前处于离线模式，改动已保存在本地');
       return;
@@ -603,37 +622,61 @@ export default function App() {
     return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">正在连接 CloudToDo...</div>;
   }
 
-  if (!user) {
-    return <AuthView onAuthed={(u) => store.onReauthenticated(u)} />;
+  function handleEnterGuestMode() {
+    localStorage.setItem(GUEST_MODE_KEY, '1');
+    setGuestMode(true);
+    setShowGuestAuth(false);
+    setUser(GUEST_USER);
+    store.ensureGuestDefaultList();
+  }
+
+  if (!user || showGuestAuth) {
+    return (
+      <AuthView
+        onAuthed={(u) => {
+          localStorage.removeItem(GUEST_MODE_KEY);
+          setGuestMode(false);
+          setShowGuestAuth(false);
+          store.onReauthenticated(u);
+          showToast('登录成功，正在同步本地数据');
+        }}
+        onUseOffline={!showGuestAuth ? handleEnterGuestMode : undefined}
+        onCancel={showGuestAuth ? () => setShowGuestAuth(false) : undefined}
+      />
+    );
   }
 
   const syncTimeText = store.lastSyncAt
     ? new Date(store.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
     : '';
-  const syncLabel = store.authExpired
-    ? '登录已过期'
-    : !store.isOnline
-      ? store.pendingCount > 0
-        ? `离线 · 待同步 ${store.pendingCount}`
-        : '离线模式'
-      : store.syncStatus === 'syncing'
-        ? '正在同步...'
-        : store.pendingCount > 0
-          ? `待同步 ${store.pendingCount} 项`
-          : store.syncStatus === 'error'
-            ? '同步待重试'
-            : syncTimeText
-              ? `已同步 ${syncTimeText}`
-              : '本地优先模式';
-  const syncTextCls = store.authExpired
-    ? 'text-amber-600'
-    : !store.isOnline
-      ? 'text-slate-500'
-      : store.syncStatus === 'error'
-        ? 'text-rose-500'
-        : store.pendingCount > 0
-          ? 'text-amber-600'
-          : 'text-emerald-600';
+  const syncLabel = isGuest
+    ? '本地模式 · 点击登录同步'
+    : store.authExpired
+      ? '登录已过期'
+      : !store.isOnline
+        ? store.pendingCount > 0
+          ? `离线 · 待同步 ${store.pendingCount}`
+          : '离线模式'
+        : store.syncStatus === 'syncing'
+          ? '正在同步...'
+          : store.pendingCount > 0
+            ? `待同步 ${store.pendingCount} 项`
+            : store.syncStatus === 'error'
+              ? '同步待重试'
+              : syncTimeText
+                ? `已同步 ${syncTimeText}`
+                : '本地优先模式';
+  const syncTextCls = isGuest
+    ? 'text-indigo-600'
+    : store.authExpired
+      ? 'text-amber-600'
+      : !store.isOnline
+        ? 'text-slate-500'
+        : store.syncStatus === 'error'
+          ? 'text-rose-500'
+          : store.pendingCount > 0
+            ? 'text-amber-600'
+            : 'text-emerald-600';
 
   const isSearching = Boolean(search.trim());
   const headerTitle = isSearching
@@ -765,28 +808,32 @@ export default function App() {
                       <span>手机 App 扫码连接</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => { setGearOpen(false); setPwdOpen(true); }}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
-                    >
-                      <KeyRound className="w-4 h-4 text-slate-500" />
-                      <span>修改登录密码</span>
-                    </button>
+                    {!isGuest && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => { setGearOpen(false); setPwdOpen(true); }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                        >
+                          <KeyRound className="w-4 h-4 text-slate-500" />
+                          <span>修改登录密码</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setGearOpen(false);
-                        downloadBackupJson('user').then(() => showToast('已导出个人备份 JSON')).catch(() => showToast('导出失败'));
-                      }}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
-                    >
-                      <Download className="w-4 h-4 text-slate-500" />
-                      <span>导出 JSON 备份</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGearOpen(false);
+                            downloadBackupJson('user').then(() => showToast('已导出个人备份 JSON')).catch(() => showToast('导出失败'));
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                        >
+                          <Download className="w-4 h-4 text-slate-500" />
+                          <span>导出 JSON 备份</span>
+                        </button>
+                      </>
+                    )}
 
-                    {user.role === 'admin' && (
+                    {!isGuest && user.role === 'admin' && (
                       <button
                         type="button"
                         onClick={() => { setGearOpen(false); setMode({ type: 'admin' }); setSidebarOpen(false); }}
@@ -799,14 +846,25 @@ export default function App() {
 
                     <div className="border-t border-slate-100 my-1" />
 
-                    <button
-                      type="button"
-                      onClick={() => { setGearOpen(false); handleLogout(); }}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
-                    >
-                      <LogOut className="w-4 h-4" />
-                      <span>退出登录</span>
-                    </button>
+                    {isGuest ? (
+                      <button
+                        type="button"
+                        onClick={() => { setGearOpen(false); setShowGuestAuth(true); }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 transition"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        <span>登录云端账号并同步</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setGearOpen(false); handleLogout(); }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>退出登录</span>
+                      </button>
+                    )}
                   </div>
                 </>
               )}

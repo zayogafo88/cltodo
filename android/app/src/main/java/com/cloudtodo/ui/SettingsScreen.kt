@@ -82,6 +82,8 @@ fun SettingsScreen(
     themeMode: String,
     generalPrefs: GeneralPrefs,
     isSyncing: Boolean,
+    isGuest: Boolean = false,
+    onLoginClick: () -> Unit = {},
     onBack: () -> Unit,
     onSelectThemeMode: (String) -> Unit,
     onToggleGeneralFlag: (key: String, value: Boolean) -> Unit,
@@ -179,13 +181,13 @@ fun SettingsScreen(
                     Spacer(Modifier.size(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = username.ifBlank { "CloudToDo 用户" },
+                            text = if (isGuest) "本地离线用户" else username.ifBlank { "CloudToDo 用户" },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = AppColors.TextPrimary
                         )
                         Text(
-                            text = serverUrl.removePrefix("https://").removePrefix("http://"),
+                            text = if (isGuest) "数据仅保存在本机 · 登录后自动同步" else serverUrl.removePrefix("https://").removePrefix("http://"),
                             fontSize = 12.sp,
                             color = AppColors.TextSecondary,
                             modifier = Modifier.padding(top = 2.dp)
@@ -194,7 +196,7 @@ fun SettingsScreen(
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = AppColors.AccentBlue.copy(alpha = 0.14f),
-                        onClick = onSyncNow
+                        onClick = { if (isGuest) onLoginClick() else onSyncNow() }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -203,7 +205,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Outlined.CloudSync, null, tint = AppColors.AccentBlue, modifier = Modifier.size(16.dp))
                             Text(
-                                text = if (isSyncing) "同步中" else "同步",
+                                text = if (isGuest) "登录" else if (isSyncing) "同步中" else "同步",
                                 color = AppColors.AccentBlue,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -512,29 +514,51 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 5: Logout
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = AppColors.Surface,
-                border = cardBorder,
-                onClick = { confirmLogout = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+            // Section 5: Login (guest) or Logout (signed in)
+            if (isGuest) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AppColors.Surface,
+                    border = cardBorder,
+                    onClick = onLoginClick,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = AppColors.Danger, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("退出登录", color = AppColors.Danger, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = AppColors.AccentBlue, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("登录云端账号并同步", color = AppColors.AccentBlue, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AppColors.Surface,
+                    border = cardBorder,
+                    onClick = { confirmLogout = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = AppColors.Danger, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("退出登录", color = AppColors.Danger, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
 
             Text(
-                text = "CloudToDo Android · v3.0.0",
+                text = "CloudToDo Android · v3.1.1",
                 fontSize = 12.sp,
                 color = AppColors.TextMuted,
                 modifier = Modifier
