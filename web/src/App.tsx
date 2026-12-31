@@ -84,6 +84,7 @@ export default function App() {
     }
   });
   const [groupMenuOpenId, setGroupMenuOpenId] = useState<string | null>(null);
+  const [groupMenuPos, setGroupMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [createGroupName, setCreateGroupName] = useState('');
   const [renameGroupTarget, setRenameGroupTarget] = useState<ListGroup | null>(null);
@@ -1066,6 +1067,8 @@ export default function App() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                const r = e.currentTarget.getBoundingClientRect();
+                                setGroupMenuPos({ top: r.bottom + 4, left: Math.max(8, r.right - 160) });
                                 setGroupMenuOpenId(menuOpen ? null : g.id);
                               }}
                               title="分组操作"
@@ -1086,7 +1089,7 @@ export default function App() {
                           {menuOpen && (
                             <>
                               <div onClick={() => setGroupMenuOpenId(null)} className="fixed inset-0 z-40" />
-                              <div className="absolute right-1 top-8 w-40 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-50 text-xs">
+                              <div style={{ top: groupMenuPos.top, left: groupMenuPos.left }} className="fixed w-40 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-50 text-xs">
                                 <button
                                   type="button"
                                   onClick={() => {

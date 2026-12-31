@@ -27,6 +27,8 @@ export function TaskDrawer({
 }: Props) {
   const [titleText, setTitleText] = useState(task.title);
   const [noteText, setNoteText] = useState(task.note || '');
+  const [dueDate, setDueDate] = useState(task.due_date || '');
+  const [dueTime, setDueTime] = useState(task.due_time || '');
   const [stepText, setStepText] = useState('');
   const stepInputRef = useRef<HTMLInputElement | null>(null);
   const today = localTodayString();
@@ -37,15 +39,28 @@ export function TaskDrawer({
     setNoteText(task.note || '');
   }, [task.id, task.title, task.note]);
 
+  useEffect(() => {
+    setDueDate(task.due_date || '');
+    setDueTime(task.due_time || '');
+  }, [task.id, task.due_date, task.due_time]);
+
+  // 切换任务/卸载时提交未保存的修改
+  const pendingRef = useRef<() => void>(() => {});
+
   function commitPendingEdits() {
     const trimmed = titleText.trim();
     const patch: Partial<TaskItem> = {};
     if (trimmed && trimmed !== task.title) patch.title = trimmed;
     if (noteText !== (task.note || '')) patch.note = noteText;
+    if (dueDate !== (task.due_date || '')) patch.due_date = dueDate || null;
+    if (dueTime !== (task.due_time || '')) patch.due_time = dueTime || null;
     if (Object.keys(patch).length > 0) {
       onUpdate(task.id, patch);
     }
   }
+
+  pendingRef.current = commitPendingEdits;
+  useEffect(() => () => pendingRef.current(), [task.id]);
 
   function handleClose() {
     commitPendingEdits();
@@ -182,14 +197,16 @@ export function TaskDrawer({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               type="date"
-              value={task.due_date || ''}
-              onChange={(e) => onUpdate(task.id, { due_date: e.target.value || null })}
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              onBlur={commitPendingEdits}
               className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
             />
             <input
               type="time"
-              value={task.due_time || ''}
-              onChange={(e) => onUpdate(task.id, { due_time: e.target.value || null })}
+              value={dueTime}
+              onChange={(e) => setDueTime(e.target.value)}
+              onBlur={commitPendingEdits}
               className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
             />
           </div>
