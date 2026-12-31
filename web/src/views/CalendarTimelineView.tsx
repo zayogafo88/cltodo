@@ -872,68 +872,70 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
               </div>
             )}
 
-            {/* Timed task cards */}
-            {timedTasks.map((task) => {
-              const isDraggingThis = dragPreview?.id === task.id;
-              const startMin = hhmmToMins(task.due_time || '09:00');
-              const top = isDraggingThis ? dragPreview.top : (startMin / 60) * HOUR_HEIGHT;
-              const height = Math.max(42, ((task.duration_minutes || 60) / 60) * HOUR_HEIGHT);
-              const displayTime = isDraggingThis ? dragPreview.time : task.due_time;
-              const layout = overlapLayout[task.id] || { col: 0, total: 1 };
-              const widthPct = 100 / layout.total;
-              const leftPct = layout.col * widthPct;
+            {/* Timed task cards (inside grid-aligned column overlay so cards never overlap time labels) */}
+            <div className="absolute inset-y-0 left-12 sm:left-14 right-2 sm:right-3 pointer-events-none">
+              {timedTasks.map((task) => {
+                const isDraggingThis = dragPreview?.id === task.id;
+                const startMin = hhmmToMins(task.due_time || '09:00');
+                const top = isDraggingThis ? dragPreview.top : (startMin / 60) * HOUR_HEIGHT;
+                const height = Math.max(42, ((task.duration_minutes || 60) / 60) * HOUR_HEIGHT);
+                const displayTime = isDraggingThis ? dragPreview.time : task.due_time;
+                const layout = overlapLayout[task.id] || { col: 0, total: 1 };
+                const widthPct = 100 / layout.total;
+                const leftPct = layout.col * widthPct;
 
-              return (
-                <div
-                  key={task.id}
-                  onPointerDown={(e) => handleTaskPointerDown(e, task)}
-                  onContextMenu={(e) => e.preventDefault()}
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    top: `${top}px`,
-                    height: `${height}px`,
-                    left: `calc(3.25rem + ${leftPct}% * (100% - 4rem) / 100)`,
-                    width: `calc((100% - 4rem) * ${widthPct / 100} - 4px)`,
-                  }}
-                  className={`absolute rounded-xl border-l-4 px-2.5 sm:px-3 py-1.5 shadow-sm cursor-grab active:cursor-grabbing timeline-touch-surface ${
-                    isDraggingThis
-                      ? 'dragging-block bg-indigo-100 border-indigo-600 text-indigo-950 ring-2 ring-indigo-500'
-                      : task.is_completed
-                        ? 'bg-slate-100 border-slate-300 text-slate-400'
-                        : 'bg-indigo-50/95 border-indigo-500 text-indigo-950'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleComplete(task.id);
-                        }}
-                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 text-[10px] ${
-                          task.is_completed ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-indigo-400 bg-white'
-                        }`}
-                      >
-                        {task.is_completed ? '✓' : ''}
-                      </button>
-                      <span className={`text-xs font-bold truncate ${task.is_completed ? 'line-through' : ''}`}>
-                        {task.title}
-                      </span>
+                return (
+                  <div
+                    key={task.id}
+                    onPointerDown={(e) => handleTaskPointerDown(e, task)}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      top: `${top}px`,
+                      height: `${height}px`,
+                      left: isDraggingThis ? '4px' : `calc(${leftPct}% + 4px)`,
+                      width: isDraggingThis ? 'calc(100% - 8px)' : `calc(${widthPct}% - 8px)`,
+                    }}
+                    className={`pointer-events-auto absolute rounded-xl border-l-4 px-2.5 sm:px-3 py-1.5 shadow-sm cursor-grab active:cursor-grabbing timeline-touch-surface ${
+                      isDraggingThis
+                        ? 'dragging-block bg-indigo-100 border-indigo-600 text-indigo-950 ring-2 ring-indigo-500'
+                        : task.is_completed
+                          ? 'bg-slate-100 border-slate-300 text-slate-400'
+                          : 'bg-indigo-50/95 border-indigo-500 text-indigo-950'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleComplete(task.id);
+                          }}
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 text-[10px] ${
+                            task.is_completed ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-indigo-400 bg-white'
+                          }`}
+                        >
+                          {task.is_completed ? '✓' : ''}
+                        </button>
+                        <span className={`text-xs font-bold truncate ${task.is_completed ? 'line-through' : ''}`}>
+                          {task.title}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono font-semibold shrink-0">{displayTime}</span>
                     </div>
-                    <span className="text-xs font-mono font-semibold shrink-0">{displayTime}</span>
+                    <div className="text-[11px] opacity-75 mt-0.5 pl-5 truncate flex items-center gap-2">
+                      <span>{task.list_name || '任务'}</span>
+                      {task.steps && task.steps.length > 0 && (
+                        <span>☑️ {task.steps.filter((s) => s.is_completed).length}/{task.steps.length}</span>
+                      )}
+                      {task.note && <span>📝 备注</span>}
+                    </div>
                   </div>
-                  <div className="text-[11px] opacity-75 mt-0.5 pl-5 truncate flex items-center gap-2">
-                    <span>{task.list_name || '任务'}</span>
-                    {task.steps && task.steps.length > 0 && (
-                      <span>☑️ {task.steps.filter((s) => s.is_completed).length}/{task.steps.length}</span>
-                    )}
-                    {task.note && <span>📝 备注</span>}
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
