@@ -35,6 +35,7 @@ import { AdminView } from './views/AdminView.tsx';
 import { CalendarTimelineView } from './views/CalendarTimelineView.tsx';
 import { TaskDrawer } from './components/TaskDrawer.tsx';
 import { ShareModal } from './components/ShareModal.tsx';
+import { playTaskCompleteSound } from './utils/sound.ts';
 
 type Mode =
   | { type: 'smart'; key: SmartViewKey }
@@ -340,6 +341,7 @@ export default function App() {
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
     const nextCompleted = target.is_completed ? 0 : 1;
+    if (nextCompleted === 1) playTaskCompleteSound();
 
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, is_completed: nextCompleted } : t))
@@ -488,6 +490,7 @@ export default function App() {
   }
 
   async function handleToggleStep(stepId: string, completed: boolean) {
+    if (completed) playTaskCompleteSound();
     const prevTasks = tasks;
     setTasks((prev) =>
       prev.map((t) => ({

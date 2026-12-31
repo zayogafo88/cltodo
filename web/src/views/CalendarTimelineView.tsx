@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Star, X } from 'lucide-react';
 import { apiFetch } from '../api/client.ts';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
+import { playTaskCompleteSound } from '../utils/sound.ts';
 
 type Props = {
   lists: TodoList[];
@@ -252,6 +253,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   async function handleToggleStep(step: TaskStep) {
     const nextCompleted = step.is_completed ? 0 : 1;
+    if (nextCompleted === 1) playTaskCompleteSound();
     setFormSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, is_completed: nextCompleted } : s)));
     if (editingTask && !step.id.startsWith('temp-')) {
       await apiFetch(`/api/v1/tasks/steps/${step.id}`, {
@@ -342,6 +344,8 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   }
 
   async function toggleComplete(taskId: string) {
+    const target = dayTasks.find((t) => t.id === taskId);
+    if (target && !target.is_completed) playTaskCompleteSound();
     const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, { method: 'POST' });
     if (res.nextTask) onToast('已完成重复任务，已自动生成下一期');
     await Promise.all([loadDayTasks(), loadMonthBadges()]);

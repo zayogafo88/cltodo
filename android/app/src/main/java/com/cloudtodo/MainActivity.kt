@@ -102,6 +102,7 @@ import com.cloudtodo.ui.SelectedDestination
 import com.cloudtodo.ui.SettingsScreen
 import com.cloudtodo.ui.ShareListSheet
 import com.cloudtodo.ui.TaskDetailScreen
+import com.cloudtodo.util.SoundEffects
 import com.cloudtodo.widget.MyDayWidget
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         AlarmScheduler.ensureChannel(this)
+        SoundEffects.preload(this)
         handleIncomingIntent(intent)
 
         setContent {
@@ -597,6 +599,7 @@ private fun CloudToDoRoot(
 
     fun handleToggleComplete(task: TaskEntity) {
         val next = !task.isCompleted
+        if (next) SoundEffects.playComplete(context)
         val updated = task.copy(isCompleted = next, syncStatus = "PENDING_PUSH")
         scope.launch {
             db.taskDao().upsert(updated)
@@ -746,6 +749,7 @@ private fun CloudToDoRoot(
                         },
                         onToggleStep = { t, step ->
                             val nextDone = !step.isCompleted
+                            if (nextDone) SoundEffects.playComplete(context)
                             val nextSteps = t.parseSteps().map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))

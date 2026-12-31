@@ -59,6 +59,7 @@ import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.SyncManager
 import com.cloudtodo.notification.AlarmScheduler
 import com.cloudtodo.ui.CloudThemes
+import com.cloudtodo.util.SoundEffects
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -529,11 +530,12 @@ class CompleteTaskWidgetAction : ActionCallback {
         val db = LocalDatabase.get(context)
         val task = db.taskDao().getById(taskId) ?: return
         val nextCompleted = !task.isCompleted
-        val updated = task.copy(isCompleted = nextCompleted, syncStatus = "PENDING_PUSH")
-        db.taskDao().upsert(updated)
         if (nextCompleted) {
+            SoundEffects.playComplete(context)
             AlarmScheduler.cancelReminder(context, taskId)
         }
+        val updated = task.copy(isCompleted = nextCompleted, syncStatus = "PENDING_PUSH")
+        db.taskDao().upsert(updated)
         MyDayWidget.refreshAll(context)
 
         val prefs = ServerPrefs(context)
