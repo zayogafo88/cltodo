@@ -1,0 +1,34 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle lower sky-cyan ribbon stroke -->
+    <path
+        android:pathData="M29,56 L45.5,72.5 C46.8,73.8 48.9,73.8 50.2,72.5 L79,43.5"
+        android:strokeWidth="12.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="29"
+                android:startY="56"
+                android:endX="79"
+                android:endY="43"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#3B5BDB" />
+                <item android:offset="0.55" android:color="#3B82F6" />
+                <item android:offset="1.0" android:color="#38BDF8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Layered crisp inner royal-to-cyan highlight ribbon -->
+    <path
+        android:pathData="M34,53 L47,66 C48,67 49.6,67 50.6,66 L76,40.5"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeAlpha="0.42"
+        android:strokeColor="#BAE6FD" />
+</vector>

@@ -15,6 +15,7 @@ private val Context.dataStore by preferencesDataStore(name = "cloudtodo_prefs")
 class ServerPrefs(private val context: Context) {
     private val keyServerUrl = stringPreferencesKey("server_url")
     private val keyToken = stringPreferencesKey("bearer_token")
+    private val keyUserId = stringPreferencesKey("user_id")
     private val keyUsername = stringPreferencesKey("username")
     private val keySyncCursor = longPreferencesKey("sync_cursor")
     private val keyFontScale = floatPreferencesKey("font_scale")
@@ -24,6 +25,7 @@ class ServerPrefs(private val context: Context) {
     }
 
     val token: Flow<String?> = context.dataStore.data.map { prefs -> prefs[keyToken] }
+    val userId: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyUserId] ?: "" }
     val username: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyUsername] ?: "" }
     val syncCursor: Flow<Long> = context.dataStore.data.map { prefs -> prefs[keySyncCursor] ?: 0L }
     val fontScale: Flow<Float> = context.dataStore.data.map { prefs -> prefs[keyFontScale] ?: 1.05f }
@@ -33,13 +35,15 @@ class ServerPrefs(private val context: Context) {
         context.dataStore.edit { it[keyServerUrl] = normalized }
     }
 
-    suspend fun saveSession(token: String?, username: String = "") {
+    suspend fun saveSession(token: String?, userId: String = "", username: String = "") {
         context.dataStore.edit {
             if (token == null) {
                 it.remove(keyToken)
+                it.remove(keyUserId)
                 it.remove(keyUsername)
             } else {
                 it[keyToken] = token
+                it[keyUserId] = userId
                 it[keyUsername] = username
             }
         }

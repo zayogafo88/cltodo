@@ -11,6 +11,14 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class TaskStepDto(
+    val id: String,
+    val title: String,
+    val isCompleted: Boolean
+)
 
 @Entity(tableName = "lists")
 data class ListEntity(
@@ -22,6 +30,7 @@ data class ListEntity(
     val shareEnabled: Boolean = false,
     val shareCode: String? = null,
     val memberCount: Int = 1,
+    val myRole: String = "owner",
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -40,9 +49,45 @@ data class TaskEntity(
     val reminderAt: Long? = null,
     val recurrenceRule: String = "none",
     val creatorUsername: String = "",
+    val stepsJson: String = "[]",
     val updatedAt: Long = System.currentTimeMillis(),
     val syncStatus: String = "SYNCED"
-)
+) {
+    fun parseSteps(): List<TaskStepDto> {
+        return try {
+            val arr = JSONArray(stepsJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        TaskStepDto(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            isCompleted = o.optInt("is_completed", 0) == 1 || o.optBoolean("isCompleted", false)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        fun encodeSteps(steps: List<TaskStepDto>): String {
+            val arr = JSONArray()
+            for (s in steps) {
+                arr.put(
+                    JSONObject()
+                        .put("id", s.id)
+                        .put("title", s.title)
+                        .put("is_completed", if (s.isCompleted) 1 else 0)
+                )
+            }
+            return arr.toString()
+        }
+    }
+}
 
 @Dao
 interface ListDao {
@@ -54,6 +99,9 @@ interface ListDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ListEntity>)
+
+    @Query("DELETE FROM lists WHERE id = :id")
+    suspend fun deleteById(id: String)
 
     @Query("DELETE FROM lists")
     suspend fun clearAll()
@@ -80,7 +128,7 @@ interface TaskDao {
     suspend fun clearAll()
 }
 
-@Database(entities = [ListEntity::class, TaskEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ListEntity::class, TaskEntity::class], version = 3, exportSchema = false)
 abstract class LocalDatabase : RoomDatabase() {
     abstract fun listDao(): ListDao
     abstract fun taskDao(): TaskDao

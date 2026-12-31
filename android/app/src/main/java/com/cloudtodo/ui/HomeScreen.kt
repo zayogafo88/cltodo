@@ -10,32 +10,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,8 +55,9 @@ import com.cloudtodo.data.TaskEntity
 import java.time.LocalDate
 
 sealed class SelectedDestination {
-    data class Smart(val key: String, val title: String, val icon: String, val theme: String) : SelectedDestination()
+    data class Smart(val key: String, val title: String, val theme: String) : SelectedDestination()
     data class CustomList(val list: ListEntity) : SelectedDestination()
+    data object Timeline : SelectedDestination()
 }
 
 @Composable
@@ -58,221 +70,320 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDestination: (SelectedDestination) -> Unit,
+    onOpenTask: (TaskEntity) -> Unit,
     onCreateList: () -> Unit,
-    onJoinSharedList: () -> Unit
+    onJoinSharedList: () -> Unit,
+    onScanToJoin: () -> Unit
 ) {
-    val today = LocalDate.now().toString()
+    val today = remember { LocalDate.now().toString() }
     val myDayCount = tasks.count { !it.isCompleted && it.myDayDate == today }
     val importantCount = tasks.count { !it.isCompleted && it.isImportant }
     val plannedCount = tasks.count { !it.isCompleted && (!it.dueDate.isNullOrBlank() || it.recurrenceRule != "none") }
+    val defaultList = lists.find { it.isDefault }
+    val customLists = lists.filter { !it.isDefault }
+
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        // Clean Top Profile Bar
-        Surface(
-            color = Color.White,
-            shadowElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        // Minimal Microsoft To Do Top Header
+        if (searchOpen) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("搜索任务、备注...", fontSize = 15.sp, color = Color(0xFF94A3B8)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF3B5BDB),
+                        unfocusedBorderColor = Color(0xFFE2E8F0),
+                        focusedContainerColor = Color(0xFFF8FAFC),
+                        unfocusedContainerColor = Color(0xFFF8FAFC)
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            if (searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = false
+                        }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color(0xFF64748B))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF3B5BDB)),
+                        .background(Color(0xFF3B5BDB))
+                        .clickable { onRefresh() },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = username.take(1).uppercase().ifBlank { "U" },
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
+                        fontSize = 15.sp
                     )
                 }
                 Spacer(Modifier.size(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(username.ifBlank { "CloudToDo" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F172A))
                     Text(
-                        text = if (isSyncing) "正在同步..." else serverUrl.removePrefix("https://").removePrefix("http://"),
+                        text = username.ifBlank { "CloudToDo" },
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        color = Color(0xFF111827)
+                    )
+                    Text(
+                        text = if (isSyncing) "正在后台同步..." else serverUrl.removePrefix("https://").removePrefix("http://"),
                         fontSize = 12.sp,
                         color = Color(0xFF10B981)
                     )
                 }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Sync, contentDescription = "同步", tint = Color(0xFF475569))
+                IconButton(onClick = { searchOpen = true }) {
+                    Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = Color(0xFF2563EB))
                 }
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = "设置", tint = Color(0xFF475569))
+                    Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = Color(0xFF4B5563))
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item {
-                SmartCardRow(
-                    title = "我的一天",
-                    count = myDayCount,
-                    accent = Color(0xFF3B5BDB),
-                    icon = { Icon(Icons.Default.WbSunny, contentDescription = null, tint = Color(0xFF3B5BDB)) },
-                    onClick = { onOpenDestination(SelectedDestination.Smart("myday", "我的一天", "☀️", "theme-aurora")) }
-                )
-            }
-            item {
-                SmartCardRow(
-                    title = "重要",
-                    count = importantCount,
-                    accent = Color(0xFFE64980),
-                    icon = { Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFE64980)) },
-                    onClick = { onOpenDestination(SelectedDestination.Smart("important", "重要", "⭐", "theme-rose")) }
-                )
-            }
-            item {
-                SmartCardRow(
-                    title = "计划内",
-                    count = plannedCount,
-                    accent = Color(0xFF2F9E6F),
-                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = Color(0xFF2F9E6F)) },
-                    onClick = { onOpenDestination(SelectedDestination.Smart("planned", "计划内", "📅", "theme-forest")) }
-                )
-            }
+        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("我的清单", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
-                    TextButton(onClick = onJoinSharedList) {
-                        Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(4.dp))
-                        Text("输入共享码", fontSize = 13.sp)
+        // Search results mode
+        if (searchOpen && searchQuery.isNotBlank()) {
+            val q = searchQuery.trim().lowercase()
+            val matched = tasks.filter { it.title.lowercase().contains(q) || it.note.lowercase().contains(q) }
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                if (matched.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 60.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("没有找到匹配的任务", color = Color(0xFF94A3B8), fontSize = 14.sp)
+                        }
+                    }
+                } else {
+                    items(matched, key = { it.id }) { task ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenTask(task) }
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = task.title,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (task.isCompleted) Color(0xFF9CA3AF) else Color(0xFF111827)
+                                )
+                                if (!task.dueDate.isNullOrBlank()) {
+                                    Text(
+                                        text = "${task.dueDate} ${task.dueTime ?: "全天"}",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF6B7280)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = Color(0xFFF8FAFC), thickness = 1.dp)
                     }
                 }
             }
+        } else {
+            // Pure flat Fluent rows matching Microsoft To Do Android
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                item {
+                    FlatDirectoryRow(
+                        icon = Icons.Outlined.WbSunny,
+                        iconTint = Color(0xFF4B5563),
+                        title = "我的一天",
+                        count = myDayCount,
+                        onClick = { onOpenDestination(SelectedDestination.Smart("myday", "我的一天", "theme-aurora")) }
+                    )
+                }
+                item {
+                    FlatDirectoryRow(
+                        icon = Icons.Outlined.StarOutline,
+                        iconTint = Color(0xFFE11D48),
+                        title = "重要",
+                        count = importantCount,
+                        onClick = { onOpenDestination(SelectedDestination.Smart("important", "重要", "theme-rose")) }
+                    )
+                }
+                item {
+                    FlatDirectoryRow(
+                        icon = Icons.Outlined.CalendarMonth,
+                        iconTint = Color(0xFF0D9488),
+                        title = "计划内",
+                        count = plannedCount,
+                        onClick = { onOpenDestination(SelectedDestination.Smart("planned", "计划内", "theme-forest")) }
+                    )
+                }
+                item {
+                    FlatDirectoryRow(
+                        icon = Icons.Outlined.Schedule,
+                        iconTint = Color(0xFF2563EB),
+                        title = "日历时间轴",
+                        count = 0,
+                        onClick = { onOpenDestination(SelectedDestination.Timeline) }
+                    )
+                }
+                defaultList?.let { def ->
+                    val defCount = tasks.count { !it.isCompleted && it.listId == def.id }
+                    item {
+                        FlatDirectoryRow(
+                            icon = Icons.Outlined.Home,
+                            iconTint = Color(0xFF3B5BDB),
+                            title = def.name,
+                            count = defCount,
+                            onClick = { onOpenDestination(SelectedDestination.CustomList(def)) }
+                        )
+                    }
+                }
 
-            items(lists, key = { it.id }) { list ->
-                val count = tasks.count { !it.isCompleted && it.listId == list.id }
-                val themeColor = CloudThemes.byKey(list.themeGradient).primaryColor
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenDestination(SelectedDestination.CustomList(list)) }
-                ) {
+                item {
+                    HorizontalDivider(
+                        color = Color(0xFFEEEEEE),
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                    )
+                }
+
+                items(customLists, key = { it.id }) { list ->
+                    val count = tasks.count { !it.isCompleted && it.listId == list.id }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .clickable { onOpenDestination(SelectedDestination.CustomList(list)) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(themeColor)
+                        Text(list.icon, fontSize = 19.sp)
+                        Spacer(Modifier.size(16.dp))
+                        Text(
+                            text = list.name,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color(0xFF1F2937),
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.size(12.dp))
-                        Text(list.icon, fontSize = 17.sp)
-                        Spacer(Modifier.size(8.dp))
-                        Text(list.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E293B), modifier = Modifier.weight(1f))
-                        if (list.shareEnabled) {
-                            Surface(
-                                color = Color(0xFFF3E8FF),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.padding(end = 8.dp)
-                            ) {
-                                Text("共享", color = Color(0xFF7E22CE), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                            }
+                        if (list.shareEnabled || list.memberCount > 1) {
+                            Icon(
+                                Icons.Outlined.Group,
+                                contentDescription = "共享",
+                                tint = Color(0xFF9CA3AF),
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .padding(end = 4.dp)
+                            )
+                            Spacer(Modifier.size(8.dp))
                         }
                         if (count > 0) {
-                            Text("$count", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
+                            Text(
+                                text = "$count",
+                                fontSize = 14.sp,
+                                color = Color(0xFF6B7280)
+                            )
                         }
                     }
                 }
+
+                item { Spacer(Modifier.height(16.dp)) }
             }
-            item { Spacer(Modifier.height(16.dp)) }
         }
 
-        // Bottom Bar
-        Surface(color = Color.White, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        // Ultra-clean Microsoft To Do Bottom Bar
+        Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 1.dp)
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onCreateList() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF3B5BDB))
-                    Spacer(Modifier.size(6.dp))
-                    Text("新建清单", color = Color(0xFF3B5BDB), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onCreateList() }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.size(10.dp))
+                        Text("新建清单", color = Color(0xFF2563EB), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onJoinSharedList) {
+                            Icon(Icons.Outlined.Group, contentDescription = "输入共享码加入", tint = Color(0xFF2563EB))
+                        }
+                        IconButton(onClick = onScanToJoin) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码加入共享清单", tint = Color(0xFF2563EB))
+                        }
+                    }
                 }
-                Text("共 ${lists.size} 个清单", color = Color(0xFF94A3B8), fontSize = 12.sp)
             }
         }
     }
 }
 
 @Composable
-private fun SmartCardRow(
+private fun FlatDirectoryRow(
+    icon: ImageVector,
+    iconTint: Color,
     title: String,
     count: Int,
-    accent: Color,
-    icon: @Composable () -> Unit,
     onClick: () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            icon()
-            Spacer(Modifier.size(14.dp))
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), modifier = Modifier.weight(1f))
-            if (count > 0) {
-                Surface(color = accent.copy(alpha = 0.12f), shape = RoundedCornerShape(999.dp)) {
-                    Text(
-                        text = "$count",
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
-                }
-            }
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(23.dp))
+        Spacer(Modifier.size(18.dp))
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Normal,
+            color = Color(0xFF1F2937),
+            modifier = Modifier.weight(1f)
+        )
+        if (count > 0) {
+            Text(
+                text = "$count",
+                fontSize = 14.sp,
+                color = Color(0xFF6B7280)
+            )
         }
     }
 }

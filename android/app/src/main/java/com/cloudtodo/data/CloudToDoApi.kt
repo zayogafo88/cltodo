@@ -6,10 +6,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-data class AuthResult(val token: String, val username: String)
+data class AuthResult(val token: String, val userId: String, val username: String)
+data class ListMemberDto(val id: String, val username: String, val role: String)
+data class ShareStateDto(val shareEnabled: Boolean, val shareCode: String?)
 
 object CloudToDoApi {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -51,7 +54,8 @@ object CloudToDoApi {
                 .post(body.toString().toRequestBody(jsonType))
                 .build()
             val res = executeJson(req)
-            AuthResult(res.getString("token"), res.getJSONObject("user").getString("username"))
+            val u = res.getJSONObject("user")
+            AuthResult(res.getString("token"), u.getString("id"), u.getString("username"))
         }
 
     suspend fun register(baseUrl: String, username: String, password: String, inviteCode: String): AuthResult =
@@ -66,7 +70,8 @@ object CloudToDoApi {
                 .post(body.toString().toRequestBody(jsonType))
                 .build()
             val res = executeJson(req)
-            AuthResult(res.getString("token"), res.getJSONObject("user").getString("username"))
+            val u = res.getJSONObject("user")
+            AuthResult(res.getString("token"), u.getString("id"), u.getString("username"))
         }
 
     suspend fun fetchLists(baseUrl: String, token: String): List<ListEntity> =
@@ -90,6 +95,7 @@ object CloudToDoApi {
                             shareEnabled = o.optInt("share_enabled", 0) == 1,
                             shareCode = o.optString("share_code").takeIf { it.isNotBlank() && it != "null" },
                             memberCount = o.optInt("member_count", 1),
+                            myRole = o.optString("my_role", "owner"),
                             updatedAt = o.optLong("updated_at", System.currentTimeMillis())
                         )
                     )
@@ -108,6 +114,7 @@ object CloudToDoApi {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
+                    val stepsArr = o.optJSONArray("steps") ?: JSONArray()
                     add(
                         TaskEntity(
                             id = o.getString("id"),
@@ -123,6 +130,7 @@ object CloudToDoApi {
                             reminderAt = o.optLong("reminder_at", 0L).takeIf { it > 0L },
                             recurrenceRule = o.optString("recurrence_rule", "none"),
                             creatorUsername = o.optString("creator_username", ""),
+                            stepsJson = stepsArr.toString(),
                             updatedAt = o.optLong("updated_at", System.currentTimeMillis()),
                             syncStatus = "SYNCED"
                         )
@@ -142,6 +150,7 @@ object CloudToDoApi {
                 .put("my_day_date", task.myDayDate ?: JSONObject.NULL)
                 .put("due_date", task.dueDate ?: JSONObject.NULL)
                 .put("due_time", task.dueTime ?: JSONObject.NULL)
+                .put("duration_minutes", task.durationMinutes)
                 .put("recurrence_rule", task.recurrenceRule)
             val req = Request.Builder()
                 .url("${normalize(baseUrl)}/api/v1/tasks")
@@ -151,7 +160,7 @@ object CloudToDoApi {
             executeJson(req)
         }
 
-    suspend fun toggleComplete(baseUrl: String, token: String, taskId: String, completed: Boolean): Unit =
+    suspend fun toggleComplete(baseUrl: String, token: String, taskId: String, completed: Boolean): Boolean =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("completed", completed)
             val req = Request.Builder()
@@ -159,7 +168,8 @@ object CloudToDoApi {
                 .header("Authorization", "Bearer $token")
                 .post(body.toString().toRequestBody(jsonType))
                 .build()
-            executeJson(req)
+            val res = executeJson(req)
+            !res.isNull("nextTask")
         }
 
     suspend fun updateTask(baseUrl: String, token: String, task: TaskEntity): Unit =
@@ -172,6 +182,7 @@ object CloudToDoApi {
                 .put("my_day_date", task.myDayDate ?: JSONObject.NULL)
                 .put("due_date", task.dueDate ?: JSONObject.NULL)
                 .put("due_time", task.dueTime ?: JSONObject.NULL)
+                .put("duration_minutes", task.durationMinutes)
                 .put("recurrence_rule", task.recurrenceRule)
             val req = Request.Builder()
                 .url("${normalize(baseUrl)}/api/v1/tasks/${task.id}")
@@ -185,6 +196,39 @@ object CloudToDoApi {
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url("${normalize(baseUrl)}/api/v1/tasks/$taskId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun addStep(baseUrl: String, token: String, taskId: String, title: String): TaskStepDto =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("title", title.trim())
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/tasks/$taskId/steps")
+                .header("Authorization", "Bearer $token")
+                .post(body.toString().toRequestBody(jsonType))
+                .build()
+            val s = executeJson(req).getJSONObject("step")
+            TaskStepDto(s.getString("id"), s.getString("title"), s.optInt("is_completed", 0) == 1)
+        }
+
+    suspend fun toggleStep(baseUrl: String, token: String, stepId: String, completed: Boolean): Unit =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("is_completed", completed)
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/tasks/steps/$stepId")
+                .header("Authorization", "Bearer $token")
+                .patch(body.toString().toRequestBody(jsonType))
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun deleteStep(baseUrl: String, token: String, stepId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/tasks/steps/$stepId")
                 .header("Authorization", "Bearer $token")
                 .delete()
                 .build()
@@ -205,13 +249,73 @@ object CloudToDoApi {
             executeJson(req)
         }
 
-    suspend fun updateListTheme(baseUrl: String, token: String, listId: String, theme: String): Unit =
+    suspend fun updateList(baseUrl: String, token: String, listId: String, name: String? = null, icon: String? = null, theme: String? = null): Unit =
         withContext(Dispatchers.IO) {
-            val body = JSONObject().put("theme_gradient", theme)
+            val body = JSONObject()
+            if (name != null) body.put("name", name.trim())
+            if (icon != null) body.put("icon", icon)
+            if (theme != null) body.put("theme_gradient", theme)
             val req = Request.Builder()
                 .url("${normalize(baseUrl)}/api/v1/lists/$listId")
                 .header("Authorization", "Bearer $token")
                 .patch(body.toString().toRequestBody(jsonType))
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun deleteList(baseUrl: String, token: String, listId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/lists/$listId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun enableOrResetShare(baseUrl: String, token: String, listId: String): ShareStateDto =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/lists/$listId/share")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody(jsonType))
+                .build()
+            val res = executeJson(req)
+            ShareStateDto(res.optBoolean("shareEnabled", true), res.optString("shareCode").takeIf { it.isNotBlank() })
+        }
+
+    suspend fun disableShare(baseUrl: String, token: String, listId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/lists/$listId/share")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun fetchMembers(baseUrl: String, token: String, listId: String): List<ListMemberDto> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/lists/$listId/members")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            val arr = executeJson(req).optJSONArray("members") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(ListMemberDto(o.getString("id"), o.getString("username"), o.getString("role")))
+                }
+            }
+        }
+
+    suspend fun removeMember(baseUrl: String, token: String, listId: String, userId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/lists/$listId/members/$userId")
+                .header("Authorization", "Bearer $token")
+                .delete()
                 .build()
             executeJson(req)
         }
