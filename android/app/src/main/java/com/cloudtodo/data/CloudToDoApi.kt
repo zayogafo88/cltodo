@@ -236,7 +236,7 @@ object CloudToDoApi {
             executeJson(req)
         }
 
-    suspend fun createList(baseUrl: String, token: String, name: String, icon: String = "📋", theme: String = "theme-aurora"): Unit =
+    suspend fun createList(baseUrl: String, token: String, name: String, icon: String = "📋", theme: String = "theme-aurora"): ListEntity =
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("name", name.trim())
@@ -247,7 +247,20 @@ object CloudToDoApi {
                 .header("Authorization", "Bearer $token")
                 .post(body.toString().toRequestBody(jsonType))
                 .build()
-            executeJson(req)
+            val o = executeJson(req).getJSONObject("list")
+            ListEntity(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                icon = o.optString("icon", icon),
+                themeGradient = o.optString("theme_gradient", theme),
+                isDefault = o.optInt("is_default", 0) == 1,
+                shareEnabled = o.optInt("share_enabled", 0) == 1,
+                shareCode = o.optString("share_code").takeIf { it.isNotBlank() && it != "null" },
+                memberCount = o.optInt("member_count", 1),
+                myRole = o.optString("my_role", "owner"),
+                groupId = o.optString("group_id").takeIf { it.isNotBlank() && it != "null" },
+                updatedAt = o.optLong("updated_at", System.currentTimeMillis())
+            )
         }
 
     suspend fun updateList(baseUrl: String, token: String, listId: String, name: String? = null, icon: String? = null, theme: String? = null): Unit =

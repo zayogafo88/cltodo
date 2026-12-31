@@ -214,18 +214,9 @@ private fun WidgetQuickAddOverlay(
 
         val isMyDay = widgetScope == "myday"
         val isImportant = widgetScope == "important"
-        val task = TaskEntity(
-            id = UUID.randomUUID().toString(),
-            listId = targetListId,
-            title = trimmed,
-            isImportant = isImportant,
-            myDayDate = if (isMyDay) today.toString() else null,
-            dueDate = dueDate,
-            dueTime = dueTime,
-            recurrenceRule = recurrence,
-            creatorUsername = "",
-            syncStatus = "PENDING_PUSH"
-        )
+        val capturedDueDate = dueDate
+        val capturedDueTime = dueTime
+        val capturedRecurrence = recurrence
 
         title = ""
         dueDate = if (widgetScope == "planned") today.toString() else null
@@ -233,8 +224,29 @@ private fun WidgetQuickAddOverlay(
         recurrence = "none"
 
         scope.launch {
+            val gPrefs = runCatching { prefs.generalPrefs.first() }.getOrDefault(com.cloudtodo.data.GeneralPrefs())
+            val parsed = if (gPrefs.detectDateInTitle) {
+                com.cloudtodo.util.DateTextParser.parse(trimmed, today)
+            } else null
+            val finalTitle = if (parsed != null && gPrefs.removeDateFromTitle && (parsed.date != null || parsed.time != null)) {
+                parsed.cleanedTitle
+            } else trimmed
+            val finalDueDate = capturedDueDate ?: parsed?.date ?: if (widgetScope == "planned") today.toString() else null
+            val finalDueTime = capturedDueTime ?: parsed?.time
+
             val username = runCatching { prefs.username.first() }.getOrDefault("")
-            val finalTask = task.copy(creatorUsername = username)
+            val finalTask = TaskEntity(
+                id = UUID.randomUUID().toString(),
+                listId = targetListId,
+                title = finalTitle,
+                isImportant = isImportant,
+                myDayDate = if (isMyDay) today.toString() else null,
+                dueDate = finalDueDate,
+                dueTime = finalDueTime,
+                recurrenceRule = capturedRecurrence,
+                creatorUsername = username,
+                syncStatus = "PENDING_PUSH"
+            )
             db.taskDao().upsert(finalTask)
             AlarmScheduler.computeLocalTriggerMillis(finalTask.dueDate, finalTask.dueTime)?.let { ts ->
                 AlarmScheduler.scheduleTaskReminder(context, finalTask.id, finalTask.title, ts)

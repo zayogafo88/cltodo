@@ -90,6 +90,7 @@ fun HomeScreen(
     lists: List<ListEntity>,
     groups: List<ListGroupEntity>,
     tasks: List<TaskEntity>,
+    showDueTodayInMyDay: Boolean = true,
     isSyncing: Boolean,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -108,7 +109,7 @@ fun HomeScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val myDayCount = tasks.count { !it.isCompleted && it.myDayDate == today }
+    val myDayCount = tasks.count { !it.isCompleted && (it.myDayDate == today || (showDueTodayInMyDay && it.dueDate == today)) }
     val importantCount = tasks.count { !it.isCompleted && it.isImportant }
     val plannedCount = tasks.count { !it.isCompleted && (!it.dueDate.isNullOrBlank() || it.recurrenceRule != "none") }
     val defaultList = lists.find { it.isDefault }

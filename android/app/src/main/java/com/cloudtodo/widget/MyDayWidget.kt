@@ -87,7 +87,9 @@ class MyDayWidget : GlanceAppWidget() {
          */
         suspend fun setScope(context: Context, scopeKey: String, appWidgetId: Int? = null) {
             withContext(Dispatchers.IO) {
-                runCatching { ServerPrefs(context).saveWidgetScope(scopeKey) }
+                if (appWidgetId == null || appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    runCatching { ServerPrefs(context).saveWidgetScope(scopeKey) }
+                }
                 runCatching {
                     val manager = GlanceAppWidgetManager(context)
                     val targetIds = if (appWidgetId != null && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -236,6 +238,7 @@ class MyDayWidget : GlanceAppWidget() {
 
             val lists by db.listDao().observeLists().collectAsState(initial = initialLists)
             val allTasks by db.taskDao().observeAll().collectAsState(initial = initialTasks)
+            val generalPrefs by prefs.generalPrefs.collectAsState(initial = com.cloudtodo.data.GeneralPrefs())
             val listNameById = lists.associate { it.id to it.name }
 
             val today = LocalDate.now().toString()
@@ -251,12 +254,12 @@ class MyDayWidget : GlanceAppWidget() {
             }
 
             val scopedTasks = when {
-                effectiveScope == "myday" -> allTasks.filter { it.myDayDate == today }
+                effectiveScope == "myday" -> allTasks.filter { it.myDayDate == today || (generalPrefs.showDueTodayInMyDay && it.dueDate == today) }
                 effectiveScope == "important" -> allTasks.filter { it.isImportant }
                 effectiveScope == "planned" -> allTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
                 effectiveScope == "all" -> allTasks
                 selectedList != null -> allTasks.filter { it.listId == selectedList.id }
-                else -> allTasks.filter { it.myDayDate == today }
+                else -> allTasks.filter { it.myDayDate == today || (generalPrefs.showDueTodayInMyDay && it.dueDate == today) }
             }
 
             val tasks = if (showCompleted) {
@@ -527,17 +530,18 @@ class CompleteTaskWidgetAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val taskId = parameters[TASK_ID_KEY] ?: return
         val db = LocalDatabase.get(context)
+        val prefs = ServerPrefs(context)
         val task = db.taskDao().getById(taskId) ?: return
         val nextCompleted = !task.isCompleted
         if (nextCompleted) {
-            SoundEffects.playComplete(context)
+            val playSound = runCatching { prefs.generalPrefs.first().playSoundOnComplete }.getOrDefault(true)
+            if (playSound) SoundEffects.playComplete(context)
             AlarmScheduler.cancelReminder(context, taskId)
         }
         val updated = task.copy(isCompleted = nextCompleted, syncStatus = "PENDING_PUSH")
         db.taskDao().upsert(updated)
         MyDayWidget.refreshAll(context)
 
-        val prefs = ServerPrefs(context)
         val token = runCatching { prefs.token.first() }.getOrNull()
         val serverUrl = runCatching { prefs.serverUrl.first() }.getOrNull()
         if (!token.isNullOrBlank() && !serverUrl.isNullOrBlank()) {

@@ -34,20 +34,28 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -76,6 +84,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -94,6 +103,23 @@ import java.time.format.TextStyle as JavaTextStyle
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
+private val SORT_OPTIONS = listOf(
+    Triple("importance", "重要性", false),
+    Triple("due_date", "到期日期", true),
+    Triple("my_day", "已添加到“我的一天”", false),
+    Triple("alphabetical", "字母顺序", true),
+    Triple("created_date", "创建日期", false)
+)
+
+private fun sortLabelOf(sortBy: String): String = when (sortBy) {
+    "importance" -> "重要性"
+    "due_date" -> "到期日期"
+    "my_day" -> "我的一天"
+    "alphabetical" -> "字母顺序"
+    "created_date" -> "创建日期"
+    else -> ""
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ListDetailScreen(
@@ -108,6 +134,15 @@ fun ListDetailScreen(
     tasks: List<TaskEntity>,
     listNameById: Map<String, String>,
     showListNameOnCards: Boolean,
+    sortBy: String = "none",
+    sortAsc: Boolean = false,
+    addTaskAtTop: Boolean = true,
+    moveStarredToTop: Boolean = true,
+    confirmBeforeDelete: Boolean = true,
+    onChangeSort: (sortBy: String, ascending: Boolean) -> Unit = { _, _ -> },
+    onPinShortcut: () -> Unit = {},
+    onSendCopy: () -> Unit = {},
+    onDuplicateList: () -> Unit = {},
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenCalendar: () -> Unit,
@@ -126,6 +161,7 @@ fun ListDetailScreen(
     val preset = CloudThemes.byKey(themeKey)
     val accent = preset.primaryColor
     val today = remember { LocalDate.now() }
+    val todayStr = remember { today.toString() }
     val tomorrow = remember { today.plusDays(1) }
     val nextMonday = remember { today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)) }
     val haptic = LocalHapticFeedback.current
@@ -133,7 +169,9 @@ fun ListDetailScreen(
 
     var showCompleted by remember { mutableStateOf(true) }
     var confirmClearCompleted by remember { mutableStateOf(false) }
+    var pendingDeleteTask by remember { mutableStateOf<TaskEntity?>(null) }
     var showThemeSheet by remember { mutableStateOf(false) }
+    var showSortSheet by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
     // Inline Microsoft To Do keyboard-hugging Quick Add bar
@@ -160,8 +198,55 @@ fun ListDetailScreen(
         }
     }
 
-    val pending = tasks.filter { !it.isCompleted }
-    val done = tasks.filter { it.isCompleted }
+    val pending = remember(tasks, sortBy, sortAsc, addTaskAtTop, moveStarredToTop, todayStr) {
+        val raw = tasks.filter { !it.isCompleted }
+        val baseComparator = Comparator<TaskEntity> { a, b ->
+            val primary = when (sortBy) {
+                "importance" -> {
+                    val cmp = a.isImportant.compareTo(b.isImportant)
+                    if (sortAsc) cmp else -cmp
+                }
+                "due_date" -> {
+                    val da = a.dueDate?.takeIf { it.isNotBlank() }
+                    val db = b.dueDate?.takeIf { it.isNotBlank() }
+                    when {
+                        da == null && db == null -> 0
+                        da == null -> 1
+                        db == null -> -1
+                        else -> {
+                            val keyA = "$da ${a.dueTime ?: "99:99"}"
+                            val keyB = "$db ${b.dueTime ?: "99:99"}"
+                            val cmp = keyA.compareTo(keyB)
+                            if (sortAsc) cmp else -cmp
+                        }
+                    }
+                }
+                "my_day" -> {
+                    val ma = a.myDayDate == todayStr
+                    val mb = b.myDayDate == todayStr
+                    val cmp = ma.compareTo(mb)
+                    if (sortAsc) cmp else -cmp
+                }
+                "alphabetical" -> {
+                    val cmp = a.title.lowercase(Locale.getDefault()).compareTo(b.title.lowercase(Locale.getDefault()))
+                    if (sortAsc) cmp else -cmp
+                }
+                "created_date" -> {
+                    val cmp = a.updatedAt.compareTo(b.updatedAt)
+                    if (sortAsc) cmp else -cmp
+                }
+                else -> 0
+            }
+            if (primary != 0) return@Comparator primary
+            if (moveStarredToTop) {
+                val starCmp = b.isImportant.compareTo(a.isImportant)
+                if (starCmp != 0) return@Comparator starCmp
+            }
+            if (addTaskAtTop) b.updatedAt.compareTo(a.updatedAt) else a.updatedAt.compareTo(b.updatedAt)
+        }
+        raw.sortedWith(baseComparator)
+    }
+    val done = remember(tasks) { tasks.filter { it.isCompleted }.sortedByDescending { it.updatedAt } }
 
     fun submitNewTask() {
         val trimmed = newTitle.trim()
@@ -213,40 +298,60 @@ fun ListDetailScreen(
                         Icon(Icons.Outlined.PersonAdd, contentDescription = "共享列表", tint = accent)
                     }
                 }
-                if (isCustomList) {
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = accent)
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = accent)
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        modifier = Modifier.background(AppColors.Dialog)
+                    ) {
+                        if (isCustomList && !isDefaultList) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Outlined.Edit, null, tint = AppColors.TextSecondary) },
+                                text = { Text("重命名列表", color = AppColors.TextPrimary) },
+                                onClick = { showMenu = false; onRenameList() }
+                            )
                         }
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            modifier = Modifier.background(AppColors.Dialog)
-                        ) {
-                            if (!isDefaultList) {
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Outlined.Edit, null, tint = AppColors.TextSecondary) },
-                                    text = { Text("重命名列表", color = AppColors.TextPrimary) },
-                                    onClick = { showMenu = false; onRenameList() }
-                                )
-                            }
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Sort, null, tint = AppColors.TextSecondary) },
+                            text = { Text("排序依据", color = AppColors.TextPrimary) },
+                            onClick = { showMenu = false; showSortSheet = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.AddToHomeScreen, null, tint = AppColors.TextSecondary) },
+                            text = { Text("将快捷方式添加到主屏幕", color = AppColors.TextPrimary) },
+                            onClick = { showMenu = false; onPinShortcut() }
+                        )
+                        if (isCustomList) {
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Outlined.Palette, null, tint = AppColors.TextSecondary) },
                                 text = { Text("更改主题", color = AppColors.TextPrimary) },
                                 onClick = { showMenu = false; showThemeSheet = true }
                             )
-                            if (!isDefaultList) {
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Outlined.Share, null, tint = AppColors.TextSecondary) },
-                                    text = { Text("共享列表", color = AppColors.TextPrimary) },
-                                    onClick = { showMenu = false; onOpenShare() }
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = AppColors.Danger) },
-                                    text = { Text("删除列表", color = AppColors.Danger) },
-                                    onClick = { showMenu = false; onDeleteList() }
-                                )
-                            }
+                        }
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Share, null, tint = AppColors.TextSecondary) },
+                            text = { Text("发送副本", color = AppColors.TextPrimary) },
+                            onClick = { showMenu = false; onSendCopy() }
+                        )
+                        if (isCustomList && !isDefaultList) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, tint = AppColors.TextSecondary) },
+                                text = { Text("复制列表", color = AppColors.TextPrimary) },
+                                onClick = { showMenu = false; onDuplicateList() }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Outlined.PersonAdd, null, tint = AppColors.TextSecondary) },
+                                text = { Text("共享列表", color = AppColors.TextPrimary) },
+                                onClick = { showMenu = false; onOpenShare() }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = AppColors.Danger) },
+                                text = { Text("删除列表", color = AppColors.Danger) },
+                                onClick = { showMenu = false; onDeleteList() }
+                            )
                         }
                     }
                 }
@@ -260,11 +365,11 @@ fun ListDetailScreen(
                     fontWeight = FontWeight.Medium,
                     color = accent
                 )
-                if (isShared || subtitle.isNotBlank()) {
+                if (isShared || subtitle.isNotBlank() || sortBy != "none") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 2.dp)
+                        modifier = Modifier.padding(top = 4.dp)
                     ) {
                         Text(subtitle, fontSize = 12.sp, color = AppColors.TextMuted)
                         if (isShared) {
@@ -275,6 +380,41 @@ fun ListDetailScreen(
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.clickable { onOpenShare() }
                             )
+                        }
+                        if (sortBy != "none") {
+                            Surface(
+                                color = accent.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier
+                                        .clickable { onChangeSort(sortBy, !sortAsc) }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "按${sortLabelOf(sortBy)}",
+                                        fontSize = 11.sp,
+                                        color = accent,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Icon(
+                                        imageVector = if (sortAsc) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "清除排序",
+                                        tint = accent,
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clickable { onChangeSort("none", false) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -294,6 +434,7 @@ fun ListDetailScreen(
                         task = task,
                         accent = accent,
                         listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                        confirmBeforeDelete = confirmBeforeDelete,
                         onToggleComplete = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onToggleComplete(task)
@@ -309,7 +450,11 @@ fun ListDetailScreen(
                         },
                         onSwipeDelete = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDeleteTask(task)
+                            if (confirmBeforeDelete) {
+                                pendingDeleteTask = task
+                            } else {
+                                onDeleteTask(task)
+                            }
                         }
                     )
                 }
@@ -351,6 +496,7 @@ fun ListDetailScreen(
                                 task = task,
                                 accent = accent,
                                 listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                                confirmBeforeDelete = confirmBeforeDelete,
                                 onToggleComplete = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onToggleComplete(task)
@@ -366,7 +512,11 @@ fun ListDetailScreen(
                                 },
                                 onSwipeDelete = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onDeleteTask(task)
+                                    if (confirmBeforeDelete) {
+                                        pendingDeleteTask = task
+                                    } else {
+                                        onDeleteTask(task)
+                                    }
                                 }
                             )
                         }
@@ -601,33 +751,164 @@ fun ListDetailScreen(
         }
     }
 
-    if (showThemeSheet) {
-        ModalBottomSheet(onDismissRequest = { showThemeSheet = false }, containerColor = AppColors.Dialog) {
+    if (showSortSheet) {
+        ModalBottomSheet(onDismissRequest = { showSortSheet = false }, containerColor = AppColors.Dialog) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 18.dp)
             ) {
-                Text("选择主题颜色", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    CloudThemes.presets.forEach { t ->
-                        val selected = t.key == themeKey
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(t.primaryColor)
-                                .clickable { onChangeTheme(t.key); showThemeSheet = false },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                Text(
+                    text = "排序依据",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+                SORT_OPTIONS.forEach { (key, label, defaultAsc) ->
+                    val selected = sortBy == key
+                    val icon: ImageVector = when (key) {
+                        "importance" -> Icons.Outlined.StarOutline
+                        "due_date" -> Icons.Outlined.CalendarMonth
+                        "my_day" -> Icons.Outlined.WbSunny
+                        "alphabetical" -> Icons.Outlined.SwapVert
+                        else -> Icons.Outlined.EventNote
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (selected) {
+                                    onChangeSort(key, !sortAsc)
+                                } else {
+                                    onChangeSort(key, defaultAsc)
+                                }
+                                showSortSheet = false
                             }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (selected) accent else AppColors.TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.size(18.dp))
+                        Text(
+                            text = label,
+                            fontSize = 16.sp,
+                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                            color = if (selected) accent else AppColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = if (sortAsc) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                                contentDescription = if (sortAsc) "升序" else "降序",
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                if (sortBy != "none") {
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                    TextButton(
+                        onClick = { onChangeSort("none", false); showSortSheet = false },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text("恢复默认顺序", color = AppColors.TextSecondary, fontSize = 14.sp)
+                    }
+                }
             }
         }
+    }
+
+    if (showThemeSheet) {
+        ModalBottomSheet(onDismissRequest = { showThemeSheet = false }, containerColor = AppColors.Dialog) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text("选择主题", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accent
+                ) {
+                    Text(
+                        text = "颜色",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.OnAccent,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CloudThemes.presets.forEach { t ->
+                        val selected = t.key == themeKey
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.clickable { onChangeTheme(t.key); showThemeSheet = false }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(t.primaryColor)
+                                    .then(
+                                        if (selected) Modifier.border(2.dp, AppColors.TextPrimary.copy(alpha = 0.7f), CircleShape)
+                                        else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Box(modifier = Modifier.size(11.dp).clip(CircleShape).background(Color.White))
+                                }
+                            }
+                            Text(
+                                text = t.label,
+                                fontSize = 11.sp,
+                                color = if (selected) AppColors.TextPrimary else AppColors.TextMuted
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+
+    pendingDeleteTask?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTask = null },
+            containerColor = AppColors.Dialog,
+            title = { Text("删除任务？", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = { Text("确定删除「${target.title}」吗？此操作无法撤销。", color = AppColors.TextSecondary, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteTask = null
+                    onDeleteTask(target)
+                }) { Text("删除", color = AppColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTask = null }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
     }
 
     if (confirmClearCompleted) {
@@ -657,6 +938,7 @@ private fun SwipeableTaskItem(
     task: TaskEntity,
     accent: Color,
     listLabel: String?,
+    confirmBeforeDelete: Boolean = true,
     onToggleComplete: () -> Unit,
     onToggleImportant: () -> Unit,
     onClick: () -> Unit,
@@ -672,7 +954,7 @@ private fun SwipeableTaskItem(
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
                     onSwipeDelete()
-                    true
+                    !confirmBeforeDelete
                 }
                 else -> false
             }

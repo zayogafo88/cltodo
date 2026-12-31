@@ -42,7 +42,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,6 +70,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cloudtodo.data.CloudToDoApi
+import com.cloudtodo.data.GeneralPrefs
 import com.cloudtodo.notification.AlarmScheduler
 import com.cloudtodo.notification.ReminderScheduleStatus
 import kotlinx.coroutines.launch
@@ -74,11 +80,12 @@ fun SettingsScreen(
     username: String,
     serverUrl: String,
     themeMode: String,
-    widgetScopeLabel: String,
+    generalPrefs: GeneralPrefs,
     isSyncing: Boolean,
     onBack: () -> Unit,
     onSelectThemeMode: (String) -> Unit,
-    onPickWidgetList: () -> Unit,
+    onToggleGeneralFlag: (key: String, value: Boolean) -> Unit,
+    onSelectStartOfWeek: (String) -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onScanServerQr: () -> Unit,
     onSyncNow: () -> Unit,
@@ -94,6 +101,7 @@ fun SettingsScreen(
     var notifGranted by remember { mutableStateOf(AlarmScheduler.hasNotificationPermission(context)) }
     var exactAlarmGranted by remember { mutableStateOf(AlarmScheduler.canScheduleExactAlarms(context)) }
     var confirmLogout by remember { mutableStateOf(false) }
+    var showStartOfWeekDialog by remember { mutableStateOf(false) }
 
     // Re-check permissions whenever returning from Android System Settings
     DisposableEffect(lifecycleOwner) {
@@ -205,7 +213,80 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 2: Appearance / Theme Mode
+            // Section 2: General (matching Microsoft To Do Android settings screenshot)
+            SectionHeader("常规")
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface,
+                border = cardBorder,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    GeneralSwitchRow(
+                        title = "在顶部添加新任务",
+                        checked = generalPrefs.addTaskAtTop,
+                        onCheckedChange = { onToggleGeneralFlag("addTaskAtTop", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    GeneralSwitchRow(
+                        title = "将带有星标的任务移至顶部",
+                        checked = generalPrefs.moveStarredToTop,
+                        onCheckedChange = { onToggleGeneralFlag("moveStarredToTop", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    GeneralSwitchRow(
+                        title = "播放完成提示音",
+                        checked = generalPrefs.playSoundOnComplete,
+                        onCheckedChange = { onToggleGeneralFlag("playSoundOnComplete", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    GeneralSwitchRow(
+                        title = "在删除前确认",
+                        checked = generalPrefs.confirmBeforeDelete,
+                        onCheckedChange = { onToggleGeneralFlag("confirmBeforeDelete", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    GeneralSwitchRow(
+                        title = "在\"我的一天\"中显示\"今天截止\"的任务",
+                        checked = generalPrefs.showDueTodayInMyDay,
+                        onCheckedChange = { onToggleGeneralFlag("showDueTodayInMyDay", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    GeneralSwitchRow(
+                        title = "识别任务标题中的日期和时间",
+                        checked = generalPrefs.detectDateInTitle,
+                        onCheckedChange = { onToggleGeneralFlag("detectDateInTitle", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    GeneralSwitchRow(
+                        title = "识别后从任务标题中删除日期和时间",
+                        checked = generalPrefs.removeDateFromTitle,
+                        enabled = generalPrefs.detectDateInTitle,
+                        onCheckedChange = { onToggleGeneralFlag("removeDateFromTitle", it) }
+                    )
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showStartOfWeekDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("一周的开始", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                            val weekLabel = when (generalPrefs.startOfWeek) {
+                                "monday" -> "星期一"
+                                "sunday" -> "星期日"
+                                else -> "系统默认"
+                            }
+                            Text(weekLabel, fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            // Section 3: Appearance / Theme Mode
             SectionHeader("外观与主题")
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -390,7 +471,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 4.5: Home Screen Widget (list picker + one-tap pin!)
+            // Section 4.5: Home Screen Widget (independent per-widget list switching!)
             SectionHeader("桌面小组件")
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -398,51 +479,35 @@ fun SettingsScreen(
                 border = cardBorder,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onPickWidgetList)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("小组件显示清单", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
-                            Text("当前：$widgetScopeLabel（也可直接点小组件标题切换）", fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
-                        }
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("CloudToDo 待办列表", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                        Text("可添加多个小组件，点各自标题独立切换显示清单", fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
                     }
-                    HorizontalDivider(color = AppColors.Divider)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Spacer(Modifier.size(10.dp))
+                    Button(
+                        onClick = {
+                            val mgr = android.appwidget.AppWidgetManager.getInstance(context)
+                            val provider = android.content.ComponentName(context, com.cloudtodo.widget.MyDayWidgetReceiver::class.java)
+                            if (mgr.isRequestPinAppWidgetSupported) {
+                                val ok = mgr.requestPinAppWidget(provider, null, null)
+                                onToast(if (ok) "请在系统弹窗中确认添加到桌面" else "请在手机桌面长按空白处 → 小组件 → CloudToDo 添加")
+                            } else {
+                                onToast("当前桌面不支持自动添加，请长按桌面空白处 → 小组件 → 找到 CloudToDo")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AppColors.AccentBlue,
+                            contentColor = AppColors.OnAccent
+                        ),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("CloudToDo 待办列表", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
-                            Text("支持直接在桌面勾选完成、星标和刷新", fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
-                        }
-                        Spacer(Modifier.size(10.dp))
-                        Button(
-                            onClick = {
-                                val mgr = android.appwidget.AppWidgetManager.getInstance(context)
-                                val provider = android.content.ComponentName(context, com.cloudtodo.widget.MyDayWidgetReceiver::class.java)
-                                if (mgr.isRequestPinAppWidgetSupported) {
-                                    val ok = mgr.requestPinAppWidget(provider, null, null)
-                                    onToast(if (ok) "请在系统弹窗中确认添加到桌面" else "请在手机桌面长按空白处 → 小组件 → CloudToDo 添加")
-                                } else {
-                                    onToast("当前桌面不支持自动添加，请长按桌面空白处 → 小组件 → 找到 CloudToDo")
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AppColors.AccentBlue,
-                                contentColor = AppColors.OnAccent
-                            ),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("添加到桌面", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("添加到桌面", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -469,7 +534,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "CloudToDo Android · v2.9.1",
+                text = "CloudToDo Android · v3.0.0",
                 fontSize = 12.sp,
                 color = AppColors.TextMuted,
                 modifier = Modifier
@@ -478,6 +543,55 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showStartOfWeekDialog) {
+        val options = listOf(
+            "system" to "系统默认",
+            "monday" to "星期一",
+            "sunday" to "星期日"
+        )
+        AlertDialog(
+            onDismissRequest = { showStartOfWeekDialog = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("一周的开始", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Column {
+                    options.forEach { (key, label) ->
+                        val selected = generalPrefs.startOfWeek == key
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectStartOfWeek(key)
+                                    showStartOfWeekDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    onSelectStartOfWeek(key)
+                                    showStartOfWeekDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = AppColors.AccentBlue,
+                                    unselectedColor = AppColors.TextMuted
+                                )
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text(label, fontSize = 15.sp, color = AppColors.TextPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStartOfWeekDialog = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
     }
 
     if (confirmLogout) {
@@ -497,6 +611,44 @@ fun SettingsScreen(
                     Text("取消", color = AppColors.TextSecondary)
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun GeneralSwitchRow(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .alpha(if (enabled) 1f else 0.45f),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            color = AppColors.TextPrimary,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AppColors.OnAccent,
+                checkedTrackColor = AppColors.AccentBlue,
+                uncheckedThumbColor = AppColors.TextMuted,
+                uncheckedTrackColor = AppColors.ListCanvas,
+                uncheckedBorderColor = AppColors.Divider
+            )
         )
     }
 }

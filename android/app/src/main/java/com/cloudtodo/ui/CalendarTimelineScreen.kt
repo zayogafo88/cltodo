@@ -153,6 +153,7 @@ fun CalendarTimelineScreen(
     lists: List<ListEntity>,
     defaultListId: String?,
     listNameById: Map<String, String>,
+    startOfWeek: String = "system",
     undoLabel: String? = null,
     onUndoReschedule: () -> Unit = {},
     onBack: () -> Unit,
@@ -229,7 +230,18 @@ fun CalendarTimelineScreen(
     val timedTasks = remember(dayTasks) { dayTasks.filter { !it.dueTime.isNullOrBlank() } }
     val overlapCols = remember(timedTasks) { computeOverlapColumns(timedTasks) }
 
-    val weekStart = selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
+    val weekStartsOnSunday = remember(startOfWeek) {
+        when (startOfWeek) {
+            "sunday" -> true
+            "monday" -> false
+            else -> java.time.temporal.WeekFields.of(Locale.getDefault()).firstDayOfWeek == java.time.DayOfWeek.SUNDAY
+        }
+    }
+    val weekStart = if (weekStartsOnSunday) {
+        selectedDate.minusDays((selectedDate.dayOfWeek.value % 7).toLong())
+    } else {
+        selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
+    }
     val weekDays = (0L..6L).map { weekStart.plusDays(it) }
 
     val now = LocalTime.now()

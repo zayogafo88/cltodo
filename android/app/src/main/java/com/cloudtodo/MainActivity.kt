@@ -2,7 +2,10 @@ package com.cloudtodo
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Icon as AndroidIcon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -85,8 +88,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cloudtodo.data.CloudToDoApi
+import com.cloudtodo.data.GeneralPrefs
 import com.cloudtodo.data.ListEntity
 import com.cloudtodo.data.ListGroupEntity
+import com.cloudtodo.data.ListSortPref
 import com.cloudtodo.data.LocalDatabase
 import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.SyncManager
@@ -107,6 +112,7 @@ import com.cloudtodo.ui.SelectedDestination
 import com.cloudtodo.ui.SettingsScreen
 import com.cloudtodo.ui.ShareListSheet
 import com.cloudtodo.ui.TaskDetailScreen
+import com.cloudtodo.util.DateTextParser
 import com.cloudtodo.util.SoundEffects
 import com.cloudtodo.widget.MyDayWidget
 import com.journeyapps.barcodescanner.ScanContract
@@ -268,7 +274,7 @@ private fun CloudToDoRoot(
     var today by remember { mutableStateOf(LocalDate.now().toString()) }
 
     val savedServerUrl by prefs.serverUrl.collectAsState(initial = BuildConfig.DEFAULT_SERVER_URL)
-    val savedWidgetScope by prefs.widgetScope.collectAsState(initial = "myday")
+    val generalPrefs by prefs.generalPrefs.collectAsState(initial = GeneralPrefs())
     val tokenState by prefs.token.collectAsState(initial = TOKEN_LOADING)
     val userId by prefs.userId.collectAsState(initial = "")
     val username by prefs.username.collectAsState(initial = "")
@@ -280,7 +286,6 @@ private fun CloudToDoRoot(
     var destination by remember { mutableStateOf<SelectedDestination?>(null) }
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    var showWidgetListPicker by remember { mutableStateOf(false) }
     var openAddBarOnNextList by remember { mutableStateOf(false) }
     var authLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -301,19 +306,6 @@ private fun CloudToDoRoot(
     var qrMode by remember { mutableStateOf("server") } // "server" | "join"
 
     val listNameById = remember(lists) { lists.associate { it.id to it.name } }
-    val widgetScopeLabel = remember(savedWidgetScope, lists) {
-        when {
-            savedWidgetScope == "myday" -> "我的一天"
-            savedWidgetScope == "important" -> "重要"
-            savedWidgetScope == "planned" -> "计划内"
-            savedWidgetScope == "all" -> "全部待办"
-            savedWidgetScope.startsWith("list:") -> {
-                val id = savedWidgetScope.removePrefix("list:")
-                lists.find { it.id == id }?.name ?: "我的一天"
-            }
-            else -> "我的一天"
-        }
-    }
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 
     fun resolveWidgetDestination(scopeKey: String?): SelectedDestination {
@@ -424,10 +416,6 @@ private fun CloudToDoRoot(
                 selectedTaskId = null
                 openAddBarOnNextList = true
                 destination = resolveWidgetDestination(widgetScopeParam)
-                onConsumeWidgetAction()
-            }
-            "pick_widget_list" -> {
-                showWidgetListPicker = true
                 onConsumeWidgetAction()
             }
             "settings" -> {
@@ -610,7 +598,7 @@ private fun CloudToDoRoot(
 
     fun handleToggleComplete(task: TaskEntity) {
         val next = !task.isCompleted
-        if (next) SoundEffects.playComplete(context)
+        if (next && generalPrefs.playSoundOnComplete) SoundEffects.playComplete(context)
         val updated = task.copy(isCompleted = next, syncStatus = "PENDING_PUSH")
         scope.launch {
             db.taskDao().upsert(updated)
@@ -691,13 +679,18 @@ private fun CloudToDoRoot(
                         username = username,
                         serverUrl = savedServerUrl,
                         themeMode = themeMode,
-                        widgetScopeLabel = widgetScopeLabel,
+                        generalPrefs = generalPrefs,
                         isSyncing = isSyncing,
                         onBack = { showSettings = false },
                         onSelectThemeMode = { mode ->
                             scope.launch { prefs.saveThemeMode(mode) }
                         },
-                        onPickWidgetList = { showWidgetListPicker = true },
+                        onToggleGeneralFlag = { flagKey, value ->
+                            scope.launch { prefs.saveGeneralFlag(flagKey, value) }
+                        },
+                        onSelectStartOfWeek = { weekMode ->
+                            scope.launch { prefs.saveStartOfWeek(weekMode) }
+                        },
                         onSaveServerUrl = { newUrl ->
                             scope.launch {
                                 val normalized = newUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
@@ -742,6 +735,7 @@ private fun CloudToDoRoot(
                         task = task,
                         parentTitle = parentTitle,
                         allLists = lists,
+                        confirmBeforeDelete = generalPrefs.confirmBeforeDelete,
                         onBack = { selectedTaskId = null },
                         onUpdate = { updated -> handleUpdateTask(updated) },
                         onToggleComplete = ::handleToggleComplete,
@@ -761,7 +755,7 @@ private fun CloudToDoRoot(
                         },
                         onToggleStep = { t, step ->
                             val nextDone = !step.isCompleted
-                            if (nextDone) SoundEffects.playComplete(context)
+                            if (nextDone && generalPrefs.playSoundOnComplete) SoundEffects.playComplete(context)
                             val nextSteps = t.parseSteps().map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
@@ -786,6 +780,7 @@ private fun CloudToDoRoot(
                         lists = lists,
                         defaultListId = timelineOriginListId,
                         listNameById = listNameById,
+                        startOfWeek = generalPrefs.startOfWeek,
                         undoLabel = timelineUndo?.let { "已调整至 ${it.third}" },
                         onUndoReschedule = {
                             timelineUndo?.let { (task, prevTime, _) ->
@@ -798,12 +793,19 @@ private fun CloudToDoRoot(
                         onOpenTask = { selectedTaskId = it.id },
                         onToggleComplete = ::handleToggleComplete,
                         onCreateTimedTask = { newTitle, pickedListId, date, time, recurrence ->
+                            val parsed = if (generalPrefs.detectDateInTitle) {
+                                DateTextParser.parse(newTitle, LocalDate.parse(today))
+                            } else null
+                            val finalTitle = if (parsed != null && generalPrefs.removeDateFromTitle && (parsed.date != null || parsed.time != null)) {
+                                parsed.cleanedTitle
+                            } else newTitle
+                            val finalTime = time ?: parsed?.time
                             val item = TaskEntity(
                                 id = UUID.randomUUID().toString(),
                                 listId = pickedListId,
-                                title = newTitle,
+                                title = finalTitle,
                                 dueDate = date,
-                                dueTime = time,
+                                dueTime = finalTime,
                                 recurrenceRule = recurrence,
                                 myDayDate = if (date == today) today else null,
                                 creatorUsername = username,
@@ -811,7 +813,7 @@ private fun CloudToDoRoot(
                             )
                             scope.launch {
                                 db.taskDao().upsert(item)
-                                scheduleLocalAlarm(item, notifyUser = !time.isNullOrBlank())
+                                scheduleLocalAlarm(item, notifyUser = !finalTime.isNullOrBlank())
                                 MyDayWidget.refreshAll(context)
                                 runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
                                     .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
@@ -835,6 +837,17 @@ private fun CloudToDoRoot(
                     val latestList = if (dest is SelectedDestination.CustomList) {
                         lists.find { it.id == dest.list.id } ?: dest.list
                     } else null
+                    val listSortKey = when (dest) {
+                        is SelectedDestination.Smart -> "smart_${dest.key}"
+                        is SelectedDestination.CustomList -> "list_${latestList!!.id}"
+                        else -> "default"
+                    }
+                    val listScopeKey = when (dest) {
+                        is SelectedDestination.Smart -> dest.key
+                        is SelectedDestination.CustomList -> "list:${latestList!!.id}"
+                        else -> "myday"
+                    }
+                    val listSort by remember(listSortKey) { prefs.observeListSort(listSortKey) }.collectAsState(initial = ListSortPref())
 
                     val title = when (dest) {
                         is SelectedDestination.Smart -> dest.title
@@ -848,7 +861,9 @@ private fun CloudToDoRoot(
                     }
                     val filtered = when (dest) {
                         is SelectedDestination.Smart -> when (dest.key) {
-                            "myday" -> allTasks.filter { it.myDayDate == today }
+                            "myday" -> allTasks.filter {
+                                it.myDayDate == today || (generalPrefs.showDueTodayInMyDay && it.dueDate == today)
+                            }
                             "important" -> allTasks.filter { it.isImportant }
                             else -> allTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
                         }
@@ -868,6 +883,98 @@ private fun CloudToDoRoot(
                         tasks = filtered,
                         listNameById = listNameById,
                         showListNameOnCards = !isCustom,
+                        sortBy = listSort.sortBy,
+                        sortAsc = listSort.ascending,
+                        addTaskAtTop = generalPrefs.addTaskAtTop,
+                        moveStarredToTop = generalPrefs.moveStarredToTop,
+                        confirmBeforeDelete = generalPrefs.confirmBeforeDelete,
+                        onChangeSort = { by, asc ->
+                            scope.launch { prefs.saveListSort(listSortKey, by, asc) }
+                        },
+                        onPinShortcut = {
+                            val shortcutManager = context.getSystemService(ShortcutManager::class.java)
+                            if (shortcutManager != null && shortcutManager.isRequestPinShortcutSupported) {
+                                val launchIntent = Intent(context, MainActivity::class.java).apply {
+                                    action = Intent.ACTION_VIEW
+                                    data = Uri.parse("cloudtodo://shortcut/$listScopeKey")
+                                    putExtra("widget_action", "open_scope")
+                                    putExtra("widget_scope", listScopeKey)
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                }
+                                val shortcut = ShortcutInfo.Builder(context, "list_$listScopeKey")
+                                    .setShortLabel(title.take(12).ifBlank { "清单" })
+                                    .setLongLabel(title.ifBlank { "CloudToDo 清单" })
+                                    .setIcon(AndroidIcon.createWithResource(context, R.drawable.ic_widget_brand))
+                                    .setIntent(launchIntent)
+                                    .build()
+                                val requested = shortcutManager.requestPinShortcut(shortcut, null)
+                                toast(if (requested) "请在系统弹窗确认添加「$title」快捷方式" else "无法添加快捷方式，请检查桌面权限")
+                            } else {
+                                toast("当前桌面不支持固定快捷方式")
+                            }
+                        },
+                        onSendCopy = {
+                            val pendingItems = filtered.filter { !it.isCompleted }
+                            val doneItems = filtered.filter { it.isCompleted }
+                            val text = buildString {
+                                appendLine(title)
+                                appendLine("────────")
+                                pendingItems.forEach { t ->
+                                    val duePart = listOfNotNull(t.dueDate, t.dueTime).joinToString(" ").trim()
+                                    val suffix = if (duePart.isNotBlank()) " ($duePart)" else ""
+                                    appendLine("☐ ${t.title}$suffix")
+                                }
+                                if (doneItems.isNotEmpty()) {
+                                    appendLine()
+                                    appendLine("已完成 (${doneItems.size})")
+                                    doneItems.forEach { t -> appendLine("☑ ${t.title}") }
+                                }
+                            }.trim()
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, title)
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "发送「$title」副本"))
+                        },
+                        onDuplicateList = {
+                            val src = latestList ?: return@ListDetailScreen
+                            val srcTasks = allTasks.filter { !it.isCompleted && it.listId == src.id }
+                            scope.launch {
+                                runCatching {
+                                    val copyName = "${src.name} 副本"
+                                    val created = CloudToDoApi.createList(
+                                        savedServerUrl,
+                                        activeToken,
+                                        copyName,
+                                        src.icon,
+                                        src.themeGradient
+                                    )
+                                    db.listDao().upsert(created)
+                                    srcTasks.forEach { t ->
+                                        val dupTask = t.copy(
+                                            id = UUID.randomUUID().toString(),
+                                            listId = created.id,
+                                            isCompleted = false,
+                                            stepsJson = "[]",
+                                            updatedAt = System.currentTimeMillis(),
+                                            syncStatus = "PENDING_PUSH"
+                                        )
+                                        db.taskDao().upsert(dupTask)
+                                        runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, dupTask) }
+                                            .onSuccess { db.taskDao().upsert(dupTask.copy(syncStatus = "SYNCED")) }
+                                            .onFailure { SyncManager.enqueueOp(db, "CREATE_TASK", dupTask.id) }
+                                    }
+                                    MyDayWidget.refreshAll(context)
+                                    created
+                                }.onSuccess { created ->
+                                    toast("已复制生成「${created.name}」")
+                                    destination = SelectedDestination.CustomList(created)
+                                }.onFailure {
+                                    toast(it.message ?: "复制列表失败")
+                                }
+                            }
+                        },
                         onBack = {
                             openAddBarOnNextList = false
                             destination = null
@@ -926,23 +1033,31 @@ private fun CloudToDoRoot(
                         },
                         onAddTask = { newTitle, dueDate, dueTime, recurrence ->
                             openAddBarOnNextList = false
+                            val parsed = if (generalPrefs.detectDateInTitle) {
+                                DateTextParser.parse(newTitle, LocalDate.parse(today))
+                            } else null
+                            val finalTitle = if (parsed != null && generalPrefs.removeDateFromTitle && (parsed.date != null || parsed.time != null)) {
+                                parsed.cleanedTitle
+                            } else newTitle
+                            val finalDueDate = dueDate ?: parsed?.date ?: if (dest is SelectedDestination.Smart && dest.key == "planned") today else null
+                            val finalDueTime = dueTime ?: parsed?.time
                             scope.launch {
                                 val defaultId = lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "default"
                                 val targetListId = latestList?.id ?: defaultId
                                 val item = TaskEntity(
                                     id = UUID.randomUUID().toString(),
                                     listId = targetListId,
-                                    title = newTitle,
+                                    title = finalTitle,
                                     isImportant = dest is SelectedDestination.Smart && dest.key == "important",
                                     myDayDate = if (dest is SelectedDestination.Smart && dest.key == "myday") today else null,
-                                    dueDate = dueDate ?: if (dest is SelectedDestination.Smart && dest.key == "planned") today else null,
-                                    dueTime = dueTime,
+                                    dueDate = finalDueDate,
+                                    dueTime = finalDueTime,
                                     recurrenceRule = recurrence,
                                     creatorUsername = username,
                                     syncStatus = "PENDING_PUSH"
                                 )
                                 db.taskDao().upsert(item)
-                                scheduleLocalAlarm(item, notifyUser = !dueTime.isNullOrBlank())
+                                scheduleLocalAlarm(item, notifyUser = !finalDueTime.isNullOrBlank())
                                 MyDayWidget.refreshAll(context)
                                 runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
                                     .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
@@ -967,6 +1082,7 @@ private fun CloudToDoRoot(
                         lists = lists,
                         groups = groups,
                         tasks = allTasks,
+                        showDueTodayInMyDay = generalPrefs.showDueTodayInMyDay,
                         isSyncing = false,
                         onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
                         onOpenSettings = {
@@ -1017,60 +1133,6 @@ private fun CloudToDoRoot(
             onUpdated = { syncFromCloud(activeToken, savedServerUrl) },
             onLeftList = { destination = null },
             onToast = ::toast
-        )
-    }
-
-    // Widget Display List Picker Dialog (opened from widget ⚙ icon OR Settings -> 小组件显示清单)
-    if (showWidgetListPicker) {
-        val options = buildList {
-            add("myday" to "☀️  我的一天")
-            add("important" to "⭐  重要")
-            add("planned" to "📅  计划内")
-            add("all" to "📋  全部待办")
-            lists.forEach { l -> add("list:${l.id}" to "${l.icon}  ${l.name}") }
-        }
-        AlertDialog(
-            onDismissRequest = { showWidgetListPicker = false },
-            containerColor = AppColors.Dialog,
-            title = { Text("选择桌面小组件显示的清单", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    options.forEach { (scopeKey, label) ->
-                        val selected = savedWidgetScope == scopeKey
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) AppColors.AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
-                                .clickable {
-                                    scope.launch {
-                                        MyDayWidget.setScope(context, scopeKey)
-                                        showWidgetListPicker = false
-                                        toast("小组件已切换为「${label.substringAfter("  ")}」")
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) AppColors.AccentBlue else AppColors.TextPrimary,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 15.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (selected) {
-                                Text("✓", color = AppColors.AccentBlue, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWidgetListPicker = false }) {
-                    Text("关闭", color = AppColors.TextSecondary)
-                }
-            }
         )
     }
 

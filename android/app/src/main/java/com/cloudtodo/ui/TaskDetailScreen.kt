@@ -77,6 +77,7 @@ fun TaskDetailScreen(
     task: TaskEntity,
     parentTitle: String,
     allLists: List<ListEntity>,
+    confirmBeforeDelete: Boolean = true,
     onBack: () -> Unit,
     onUpdate: (TaskEntity) -> Unit,
     onToggleComplete: (TaskEntity) -> Unit,
@@ -99,6 +100,7 @@ fun TaskDetailScreen(
     var showRecurrenceDialog by remember { mutableStateOf(false) }
     var showListDialog by remember { mutableStateOf(false) }
     var showRemindDialog by remember { mutableStateOf(false) }
+    var showConfirmDelete by remember { mutableStateOf(false) }
 
     val currentListName = allLists.find { it.id == task.listId }?.let { "${it.name}" } ?: "任务"
 
@@ -386,10 +388,38 @@ fun TaskDetailScreen(
                 fontSize = 13.sp,
                 color = AppColors.TextMuted
             )
-            IconButton(onClick = { onDelete(task); onBack() }) {
+            IconButton(onClick = {
+                if (confirmBeforeDelete) {
+                    showConfirmDelete = true
+                } else {
+                    onDelete(task)
+                    onBack()
+                }
+            }) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = AppColors.TextSecondary)
             }
         }
+    }
+
+    if (showConfirmDelete) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDelete = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("删除任务？", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = { Text("确定删除「${task.title}」吗？此操作无法撤销。", color = AppColors.TextSecondary, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmDelete = false
+                    onDelete(task)
+                    onBack()
+                }) { Text("删除", color = AppColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDelete = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
     }
 
     if (showRecurrenceDialog) {
