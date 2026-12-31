@@ -13,8 +13,8 @@ android {
         applicationId = "com.cloudtodo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.8.1"
+        versionCode = 10
+        versionName = "2.9.0"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://cloudtodo.cloudtodo.workers.dev\"")
     }
 

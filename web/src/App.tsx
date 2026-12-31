@@ -2,10 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Calendar,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Download,
+  FolderPlus,
   KeyRound,
   LogOut,
   Menu,
+  MoreVertical,
   Pencil,
   Plus,
   QrCode,
@@ -25,6 +30,7 @@ import {
   RECURRENCE_LABELS,
   THEME_OPTIONS,
   localTodayString,
+  type ListGroup,
   type SmartViewKey,
   type TaskItem,
   type TodoList,
@@ -85,6 +91,20 @@ export default function App() {
       return [];
     }
   });
+  const [groups, setGroups] = useState<ListGroup[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cloudtodo_cache_groups') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [groupMenuOpenId, setGroupMenuOpenId] = useState<string | null>(null);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [createGroupName, setCreateGroupName] = useState('');
+  const [renameGroupTarget, setRenameGroupTarget] = useState<ListGroup | null>(null);
+  const [renameGroupName, setRenameGroupName] = useState('');
+  const [manageGroupTarget, setManageGroupTarget] = useState<ListGroup | null>(null);
+  const [manageGroupIsNew, setManageGroupIsNew] = useState(false);
   const [smartCounts, setSmartCounts] = useState<SmartCounts>(() => {
     try {
       return JSON.parse(localStorage.getItem('cloudtodo_cache_counts') || '{"myday":0,"important":0,"planned":0}');
@@ -191,14 +211,17 @@ export default function App() {
   const fetchCountsAndLists = useCallback(async () => {
     if (!user) return;
     const today = localTodayString();
-    const [listsRes, countsRes] = await Promise.all([
+    const [listsRes, countsRes, groupsRes] = await Promise.all([
       apiFetch<{ lists: TodoList[] }>('/api/v1/lists'),
       apiFetch<SmartCounts>(`/api/v1/tasks/smart-counts?today=${today}`),
+      apiFetch<{ groups: ListGroup[] }>('/api/v1/groups').catch(() => ({ groups: [] as ListGroup[] })),
     ]);
     setLists(listsRes.lists);
     setSmartCounts(countsRes);
+    setGroups(groupsRes.groups);
     localStorage.setItem('cloudtodo_cache_lists', JSON.stringify(listsRes.lists));
     localStorage.setItem('cloudtodo_cache_counts', JSON.stringify(countsRes));
+    localStorage.setItem('cloudtodo_cache_groups', JSON.stringify(groupsRes.groups));
   }, [user]);
 
   const fetchTasks = useCallback(async () => {
@@ -582,6 +605,96 @@ export default function App() {
     }
   }
 
+  // --- List Groups (matching Microsoft To Do folders) ---
+
+  async function handleCreateGroup(e: React.FormEvent) {
+    e.preventDefault();
+    const name = createGroupName.trim();
+    if (!name) return;
+    try {
+      const res = await apiFetch<{ group: ListGroup }>('/api/v1/groups', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+      setGroups((prev) => [...prev, res.group]);
+      setCreateGroupName('');
+      setCreateGroupOpen(false);
+      // Immediately open "将列表添加到组中" matching Microsoft To Do flow
+      setManageGroupIsNew(true);
+      setManageGroupTarget(res.group);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '创建分组失败');
+    }
+  }
+
+  async function handleRenameGroup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renameGroupTarget) return;
+    const name = renameGroupName.trim();
+    if (!name) return;
+    const id = renameGroupTarget.id;
+    const prevGroups = groups;
+    setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, name } : g)));
+    setRenameGroupTarget(null);
+    try {
+      await apiFetch(`/api/v1/groups/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+      });
+      showToast('已重命名分组');
+    } catch (err) {
+      setGroups(prevGroups);
+      showToast(err instanceof Error ? err.message : '重命名分组失败');
+    }
+  }
+
+  async function handleToggleGroupCollapse(group: ListGroup) {
+    const next = group.is_collapsed ? 0 : 1;
+    setGroups((prev) => prev.map((g) => (g.id === group.id ? { ...g, is_collapsed: next } : g)));
+    apiFetch(`/api/v1/groups/${group.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_collapsed: Boolean(next) }),
+    }).catch(() => {});
+  }
+
+  async function handleToggleListInGroup(groupId: string, list: TodoList) {
+    const inThisGroup = list.group_id === groupId;
+    const prevLists = lists;
+    setLists((prev) =>
+      prev.map((l) => (l.id === list.id ? { ...l, group_id: inThisGroup ? null : groupId } : l))
+    );
+    try {
+      if (inThisGroup) {
+        await apiFetch(`/api/v1/groups/${groupId}/lists/${list.id}`, { method: 'DELETE' });
+      } else {
+        await apiFetch(`/api/v1/groups/${groupId}/lists`, {
+          method: 'POST',
+          body: JSON.stringify({ list_id: list.id }),
+        });
+      }
+    } catch (err) {
+      setLists(prevLists);
+      showToast(err instanceof Error ? err.message : '更新分组失败');
+    }
+  }
+
+  async function handleUngroupAndDelete(group: ListGroup) {
+    if (!window.confirm(`确定取消分组「${group.name}」吗？\n组内的所有清单和任务都会完整保留，仅移除分组。`)) return;
+    setGroupMenuOpenId(null);
+    const prevGroups = groups;
+    const prevLists = lists;
+    setGroups((prev) => prev.filter((g) => g.id !== group.id));
+    setLists((prev) => prev.map((l) => (l.group_id === group.id ? { ...l, group_id: null } : l)));
+    try {
+      await apiFetch(`/api/v1/groups/${group.id}`, { method: 'DELETE' });
+      showToast(`已取消分组「${group.name}」`);
+    } catch (err) {
+      setGroups(prevGroups);
+      setLists(prevLists);
+      showToast(err instanceof Error ? err.message : '取消分组失败');
+    }
+  }
+
   async function handleJoinSharedList(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -867,34 +980,154 @@ export default function App() {
           </div>
 
           <div className="space-y-1">
-            {lists.map((l) => {
-              const active = !isSearching && mode.type === 'list' && mode.id === l.id;
+            {(() => {
+              const defaultLists = lists.filter((l) => Boolean(l.is_default));
+              const customLists = lists.filter((l) => !l.is_default);
+              const groupIds = new Set(groups.map((g) => g.id));
+              const ungrouped = customLists.filter((l) => !l.group_id || !groupIds.has(l.group_id));
+
+              const renderListBtn = (l: TodoList) => {
+                const active = !isSearching && mode.type === 'list' && mode.id === l.id;
+                return (
+                  <button
+                    key={l.id}
+                    onClick={() => { setSearch(''); setMode({ type: 'list', id: l.id }); setSidebarOpen(false); }}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
+                      active ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span>{l.icon}</span>
+                      <span className="truncate">{l.name}</span>
+                      {Boolean(l.share_enabled) && <span className="text-[11px] px-1 rounded bg-purple-100 text-purple-700">共享</span>}
+                    </span>
+                    <span className="text-xs text-slate-400">{l.pending_count || ''}</span>
+                  </button>
+                );
+              };
+
               return (
-                <button
-                  key={l.id}
-                  onClick={() => { setSearch(''); setMode({ type: 'list', id: l.id }); setSidebarOpen(false); }}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
-                    active ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span>{l.icon}</span>
-                    <span className="truncate">{l.name}</span>
-                    {Boolean(l.share_enabled) && <span className="text-[11px] px-1 rounded bg-purple-100 text-purple-700">共享</span>}
-                  </span>
-                  <span className="text-xs text-slate-400">{l.pending_count || ''}</span>
-                </button>
+                <>
+                  {defaultLists.map(renderListBtn)}
+                  {ungrouped.map(renderListBtn)}
+                  {groups.map((g) => {
+                    const memberLists = customLists.filter((l) => l.group_id === g.id);
+                    const collapsed = Boolean(g.is_collapsed);
+                    const menuOpen = groupMenuOpenId === g.id;
+                    return (
+                      <div key={g.id} className="pt-1">
+                        <div className="relative flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-slate-200/60 transition">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleGroupCollapse(g)}
+                            className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-xs font-semibold text-slate-600"
+                          >
+                            <span className="truncate">{g.name}</span>
+                          </button>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setGroupMenuOpenId(menuOpen ? null : g.id);
+                              }}
+                              title="分组操作"
+                              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
+                            >
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleGroupCollapse(g)}
+                              title={collapsed ? '展开分组' : '折叠分组'}
+                              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
+                            >
+                              {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
+
+                          {menuOpen && (
+                            <>
+                              <div onClick={() => setGroupMenuOpenId(null)} className="fixed inset-0 z-40" />
+                              <div className="absolute right-1 top-8 w-40 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-50 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setGroupMenuOpenId(null);
+                                    setManageGroupIsNew(false);
+                                    setManageGroupTarget(g);
+                                  }}
+                                  className="w-full text-left px-3 py-2 hover:bg-slate-100 text-slate-700 font-medium"
+                                >
+                                  添加/删除列表
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setGroupMenuOpenId(null);
+                                    setRenameGroupName(g.name);
+                                    setRenameGroupTarget(g);
+                                  }}
+                                  className="w-full text-left px-3 py-2 hover:bg-slate-100 text-slate-700 font-medium"
+                                >
+                                  重命名组
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUngroupAndDelete(g)}
+                                  className="w-full text-left px-3 py-2 hover:bg-rose-50 text-rose-600 font-medium"
+                                >
+                                  取消分组列表
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {!collapsed && (
+                          <div className="ml-3 pl-2 border-l border-slate-300/70 space-y-0.5 mt-0.5">
+                            {memberLists.length === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setManageGroupIsNew(false);
+                                  setManageGroupTarget(g);
+                                }}
+                                className="w-full text-left px-3 py-2 rounded-xl text-[11px] text-slate-400 hover:bg-slate-200/40"
+                              >
+                                点击此处以添加列表
+                              </button>
+                            ) : (
+                              memberLists.map(renderListBtn)
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
               );
-            })}
+            })()}
           </div>
         </div>
 
-        <div className="pt-3 border-t border-slate-200">
+        <div className="pt-3 border-t border-slate-200 flex items-center gap-1">
           <button
             onClick={() => setNewListOpen(true)}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 transition"
+            className="flex-1 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 transition"
           >
-            <Plus className="w-4 h-4" /> 新建自定义清单
+            <Plus className="w-4 h-4" /> 新建列表
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCreateGroupName('');
+              setCreateGroupOpen(true);
+            }}
+            title="创建新组"
+            className="p-2 rounded-xl text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition shrink-0"
+          >
+            <FolderPlus className="w-4 h-4" />
           </button>
         </div>
       </aside>
@@ -1534,6 +1767,131 @@ export default function App() {
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
               >
                 确认清空
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {createGroupOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleCreateGroup} className="w-full max-w-[360px] bg-white rounded-2xl p-5 shadow-2xl space-y-5">
+            <h3 className="text-base font-bold text-slate-900">创建组</h3>
+            <input
+              type="text"
+              required
+              autoFocus
+              placeholder="对此组命名"
+              value={createGroupName}
+              onChange={(e) => setCreateGroupName(e.target.value)}
+              className="w-full px-1 py-2 bg-transparent border-b-2 border-indigo-500 text-sm focus:outline-none"
+            />
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setCreateGroupOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={!createGroupName.trim()}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-indigo-600 hover:bg-indigo-50 disabled:text-slate-300"
+              >
+                创建组
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {renameGroupTarget && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleRenameGroup} className="w-full max-w-[360px] bg-white rounded-2xl p-5 shadow-2xl space-y-5">
+            <h3 className="text-base font-bold text-slate-900">重命名组</h3>
+            <input
+              type="text"
+              required
+              autoFocus
+              placeholder="输入新的组名称"
+              value={renameGroupName}
+              onChange={(e) => setRenameGroupName(e.target.value)}
+              className="w-full px-1 py-2 bg-transparent border-b-2 border-indigo-500 text-sm focus:outline-none"
+            />
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setRenameGroupTarget(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={!renameGroupName.trim()}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-indigo-600 hover:bg-indigo-50 disabled:text-slate-300"
+              >
+                保存
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {manageGroupTarget && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-[380px] bg-white rounded-2xl p-5 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              将列表添加到组「{manageGroupTarget.name}」
+            </h3>
+            <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100">
+              {lists.filter((l) => !l.is_default).length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400">暂无可添加的自定义清单</div>
+              ) : (
+                lists
+                  .filter((l) => !l.is_default)
+                  .map((l) => {
+                    const inThis = l.group_id === manageGroupTarget.id;
+                    const otherGroup =
+                      !inThis && l.group_id ? groups.find((g) => g.id === l.group_id)?.name : null;
+                    return (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => handleToggleListInGroup(manageGroupTarget.id, l)}
+                        className="w-full flex items-center justify-between py-3 px-1 hover:bg-slate-50 transition text-left"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-base">{l.icon}</span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-slate-800 truncate">{l.name}</div>
+                            {otherGroup && (
+                              <div className="text-[11px] text-slate-400">当前在「{otherGroup}」</div>
+                            )}
+                          </div>
+                        </div>
+                        {inThis ? (
+                          <span className="w-7 h-7 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                            <Check className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <span className="w-7 h-7 rounded-full hover:bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                            <Plus className="w-4 h-4" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+              )}
+            </div>
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setManageGroupTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-indigo-600 hover:bg-indigo-50"
+              >
+                {manageGroupIsNew ? '跳过 / 完成' : '完成'}
               </button>
             </div>
           </div>

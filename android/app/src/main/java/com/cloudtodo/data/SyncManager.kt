@@ -102,10 +102,15 @@ object SyncManager {
                 if (!flushed) return@withLock false
 
                 val remoteLists = CloudToDoApi.fetchLists(serverUrl, token)
+                val remoteGroups = runCatching { CloudToDoApi.fetchGroups(serverUrl, token) }.getOrNull()
                 val remoteTasks = CloudToDoApi.fetchTasks(serverUrl, token, today)
                 db.withTransaction {
                     db.listDao().clearAll()
                     db.listDao().upsertAll(remoteLists)
+                    if (remoteGroups != null) {
+                        db.listGroupDao().clearAll()
+                        db.listGroupDao().upsertAll(remoteGroups)
+                    }
                     db.taskDao().clearAll()
                     db.taskDao().upsertAll(remoteTasks)
                 }

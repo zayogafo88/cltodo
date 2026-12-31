@@ -31,6 +31,16 @@ data class ListEntity(
     val shareCode: String? = null,
     val memberCount: Int = 1,
     val myRole: String = "owner",
+    val groupId: String? = null,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "list_groups")
+data class ListGroupEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val isCollapsed: Boolean = false,
+    val sortOrder: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -116,10 +126,37 @@ interface ListDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ListEntity>)
 
+    @Query("UPDATE lists SET groupId = :groupId WHERE id = :listId")
+    suspend fun setGroupId(listId: String, groupId: String?)
+
+    @Query("UPDATE lists SET groupId = NULL WHERE groupId = :groupId")
+    suspend fun clearGroupId(groupId: String)
+
     @Query("DELETE FROM lists WHERE id = :id")
     suspend fun deleteById(id: String)
 
     @Query("DELETE FROM lists")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ListGroupDao {
+    @Query("SELECT * FROM list_groups ORDER BY sortOrder ASC, updatedAt ASC")
+    fun observeGroups(): Flow<List<ListGroupEntity>>
+
+    @Query("SELECT * FROM list_groups ORDER BY sortOrder ASC, updatedAt ASC")
+    suspend fun getAllSnapshot(): List<ListGroupEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(group: ListGroupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ListGroupEntity>)
+
+    @Query("DELETE FROM list_groups WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM list_groups")
     suspend fun clearAll()
 }
 
@@ -181,12 +218,13 @@ interface PendingOpDao {
 }
 
 @Database(
-    entities = [ListEntity::class, TaskEntity::class, PendingOpEntity::class],
-    version = 4,
+    entities = [ListEntity::class, ListGroupEntity::class, TaskEntity::class, PendingOpEntity::class],
+    version = 5,
     exportSchema = false
 )
 abstract class LocalDatabase : RoomDatabase() {
     abstract fun listDao(): ListDao
+    abstract fun listGroupDao(): ListGroupDao
     abstract fun taskDao(): TaskDao
     abstract fun pendingOpDao(): PendingOpDao
 

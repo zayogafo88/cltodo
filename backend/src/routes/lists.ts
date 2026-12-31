@@ -23,10 +23,12 @@ listsRoutes.get('/', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT l.*,
             m.role AS my_role,
+            lg.group_id AS group_id,
             (SELECT COUNT(*) FROM list_members lm WHERE lm.list_id = l.id) AS member_count,
             (SELECT COUNT(*) FROM tasks t WHERE t.list_id = l.id AND t.is_completed = 0 AND t.deleted_at IS NULL) AS pending_count
      FROM lists l
      INNER JOIN list_members m ON m.list_id = l.id
+     LEFT JOIN list_group_items lg ON lg.list_id = l.id AND lg.user_id = ?1
      WHERE m.user_id = ?1 AND l.deleted_at IS NULL
      ORDER BY l.is_default DESC, l.sort_order ASC, l.created_at ASC`
   )

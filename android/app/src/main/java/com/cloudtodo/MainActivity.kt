@@ -40,12 +40,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +86,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cloudtodo.data.CloudToDoApi
 import com.cloudtodo.data.ListEntity
+import com.cloudtodo.data.ListGroupEntity
 import com.cloudtodo.data.LocalDatabase
 import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.SyncManager
@@ -268,6 +273,7 @@ private fun CloudToDoRoot(
     val userId by prefs.userId.collectAsState(initial = "")
     val username by prefs.username.collectAsState(initial = "")
     val lists by db.listDao().observeLists().collectAsState(initial = emptyList())
+    val groups by db.listGroupDao().observeGroups().collectAsState(initial = emptyList())
     val allTasks by db.taskDao().observeAll().collectAsState(initial = emptyList())
 
     var serverInput by remember(savedServerUrl) { mutableStateOf(savedServerUrl) }
@@ -282,6 +288,11 @@ private fun CloudToDoRoot(
     var promptedNotifOnce by remember { mutableStateOf(false) }
 
     var showNewListDialog by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var renameGroupTarget by remember { mutableStateOf<ListGroupEntity?>(null) }
+    var manageGroupTarget by remember { mutableStateOf<ListGroupEntity?>(null) }
+    var manageGroupIsNew by remember { mutableStateOf(false) }
+    var ungroupConfirmTarget by remember { mutableStateOf<ListGroupEntity?>(null) }
     var editListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var shareListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var showJoinDialog by remember { mutableStateOf(false) }
@@ -707,6 +718,7 @@ private fun CloudToDoRoot(
                                 prefs.saveSession(null)
                                 db.pendingOpDao().clearAll()
                                 db.listDao().clearAll()
+                                db.listGroupDao().clearAll()
                                 db.taskDao().clearAll()
                                 MyDayWidget.refreshAll(context)
                                 showSettings = false
@@ -953,6 +965,7 @@ private fun CloudToDoRoot(
                         username = username,
                         serverUrl = savedServerUrl,
                         lists = lists,
+                        groups = groups,
                         tasks = allTasks,
                         isSyncing = false,
                         onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
@@ -969,6 +982,22 @@ private fun CloudToDoRoot(
                         onToggleComplete = ::handleToggleComplete,
                         onToggleImportant = { task -> handleUpdateTask(task.copy(isImportant = !task.isImportant)) },
                         onCreateList = { showNewListDialog = true },
+                        onCreateGroup = { showCreateGroupDialog = true },
+                        onToggleGroupCollapse = { g ->
+                            val next = !g.isCollapsed
+                            scope.launch {
+                                db.listGroupDao().upsert(g.copy(isCollapsed = next))
+                                runCatching {
+                                    CloudToDoApi.updateGroup(savedServerUrl, activeToken, g.id, isCollapsed = next)
+                                }
+                            }
+                        },
+                        onManageGroupLists = { g ->
+                            manageGroupIsNew = false
+                            manageGroupTarget = g
+                        },
+                        onRenameGroup = { g -> renameGroupTarget = g },
+                        onUngroupAndDelete = { g -> ungroupConfirmTarget = g },
                         onJoinSharedList = { showJoinDialog = true },
                         onScanToJoin = ::launchJoinQr
                     )
@@ -1333,6 +1362,246 @@ private fun CloudToDoRoot(
             },
             dismissButton = {
                 TextButton(onClick = { showJoinDialog = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Create Group Dialog (matching Screenshot 2: "创建组" + "对此组命名" underline input)
+    if (showCreateGroupDialog) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateGroupDialog = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("创建组", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                    cursorBrush = SolidColor(AppColors.AccentBlue),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Column {
+                            Box(modifier = Modifier.padding(vertical = 8.dp)) {
+                                if (name.isEmpty()) Text("对此组命名", color = AppColors.TextMuted, fontSize = 16.sp)
+                                inner()
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .background(AppColors.AccentBlue)
+                            )
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.trim().isNotEmpty(),
+                    onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isNotEmpty()) {
+                            showCreateGroupDialog = false
+                            scope.launch {
+                                runCatching { CloudToDoApi.createGroup(savedServerUrl, activeToken, trimmed) }
+                                    .onSuccess { created ->
+                                        db.listGroupDao().upsert(created)
+                                        manageGroupIsNew = true
+                                        manageGroupTarget = created
+                                    }
+                                    .onFailure { toast(it.message ?: "创建分组失败") }
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        "创建组",
+                        color = if (name.trim().isNotEmpty()) AppColors.AccentBlue else AppColors.TextMuted,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateGroupDialog = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Rename Group Dialog
+    renameGroupTarget?.let { target ->
+        var name by remember(target.id) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renameGroupTarget = null },
+            containerColor = AppColors.Dialog,
+            title = { Text("重命名组", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                    cursorBrush = SolidColor(AppColors.AccentBlue),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Column {
+                            Box(modifier = Modifier.padding(vertical = 8.dp)) {
+                                if (name.isEmpty()) Text("对此组命名", color = AppColors.TextMuted, fontSize = 16.sp)
+                                inner()
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .background(AppColors.AccentBlue)
+                            )
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.trim().isNotEmpty(),
+                    onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isNotEmpty()) {
+                            renameGroupTarget = null
+                            scope.launch {
+                                db.listGroupDao().upsert(target.copy(name = trimmed))
+                                runCatching { CloudToDoApi.updateGroup(savedServerUrl, activeToken, target.id, name = trimmed) }
+                                    .onFailure { toast(it.message ?: "重命名失败") }
+                            }
+                        }
+                    }
+                ) {
+                    Text("保存", color = AppColors.AccentBlue, fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameGroupTarget = null }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Add / Remove Lists in Group Dialog (matching Screenshot 1: "将列表添加到组中" + blue '+' / '✓')
+    manageGroupTarget?.let { target ->
+        val latestLists = lists.filter { !it.isDefault }
+        AlertDialog(
+            onDismissRequest = { manageGroupTarget = null },
+            containerColor = AppColors.Dialog,
+            title = {
+                Text(
+                    "将列表添加到组中",
+                    color = AppColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (latestLists.isEmpty()) {
+                        Text("暂无可添加的自定义列表", color = AppColors.TextMuted, fontSize = 14.sp)
+                    } else {
+                        latestLists.forEach { l ->
+                            val inThisGroup = l.groupId == target.id
+                            val otherGroupName = if (!inThisGroup && !l.groupId.isNullOrBlank()) {
+                                groups.find { it.id == l.groupId }?.name
+                            } else null
+                            val accent = CloudThemes.byKey(l.themeGradient).primaryColor
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        scope.launch {
+                                            if (inThisGroup) {
+                                                db.listDao().setGroupId(l.id, null)
+                                                runCatching { CloudToDoApi.removeListFromGroup(savedServerUrl, activeToken, target.id, l.id) }
+                                            } else {
+                                                db.listDao().setGroupId(l.id, target.id)
+                                                runCatching { CloudToDoApi.addListToGroup(savedServerUrl, activeToken, target.id, l.id) }
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (l.icon.isBlank() || l.icon == "📋") {
+                                    Icon(Icons.AutoMirrored.Outlined.List, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                                } else {
+                                    Text(l.icon, fontSize = 18.sp)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 14.dp)
+                                ) {
+                                    Text(l.name, color = AppColors.TextPrimary, fontSize = 15.sp)
+                                    if (!otherGroupName.isNullOrBlank()) {
+                                        Text("当前在「$otherGroupName」", color = AppColors.TextMuted, fontSize = 11.sp)
+                                    }
+                                }
+                                Icon(
+                                    imageVector = if (inThisGroup) Icons.Default.Check else Icons.Outlined.Add,
+                                    contentDescription = if (inThisGroup) "已添加" else "添加",
+                                    tint = AppColors.AccentBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { manageGroupTarget = null }) {
+                    Text(if (manageGroupIsNew) "跳过" else "完成", color = AppColors.TextPrimary)
+                }
+            },
+            dismissButton = {
+                if (!manageGroupIsNew) {
+                    TextButton(onClick = { manageGroupTarget = null }) {
+                        Text("取消", color = AppColors.TextSecondary)
+                    }
+                }
+            }
+        )
+    }
+
+    // Confirm Ungroup Dialog
+    ungroupConfirmTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { ungroupConfirmTarget = null },
+            containerColor = AppColors.Dialog,
+            title = { Text("取消分组「${target.name}」？", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "组内的所有列表和任务都会完整保留，仅移除该分组。",
+                    color = AppColors.TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    ungroupConfirmTarget = null
+                    scope.launch {
+                        db.listDao().clearGroupId(target.id)
+                        db.listGroupDao().deleteById(target.id)
+                        runCatching { CloudToDoApi.deleteGroup(savedServerUrl, activeToken, target.id) }
+                            .onFailure { toast(it.message ?: "取消分组失败") }
+                    }
+                }) {
+                    Text("取消分组", color = AppColors.Danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { ungroupConfirmTarget = null }) {
                     Text("取消", color = AppColors.TextSecondary)
                 }
             }

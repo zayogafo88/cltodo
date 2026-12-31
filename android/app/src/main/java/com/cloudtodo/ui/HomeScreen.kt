@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -28,14 +29,22 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.Workspaces
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +72,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.ListEntity
+import com.cloudtodo.data.ListGroupEntity
 import com.cloudtodo.data.TaskEntity
 import kotlinx.coroutines.delay
 
@@ -78,6 +88,7 @@ fun HomeScreen(
     username: String,
     serverUrl: String,
     lists: List<ListEntity>,
+    groups: List<ListGroupEntity>,
     tasks: List<TaskEntity>,
     isSyncing: Boolean,
     onRefresh: () -> Unit,
@@ -87,6 +98,11 @@ fun HomeScreen(
     onToggleComplete: (TaskEntity) -> Unit,
     onToggleImportant: (TaskEntity) -> Unit,
     onCreateList: () -> Unit,
+    onCreateGroup: () -> Unit,
+    onToggleGroupCollapse: (ListGroupEntity) -> Unit,
+    onManageGroupLists: (ListGroupEntity) -> Unit,
+    onRenameGroup: (ListGroupEntity) -> Unit,
+    onUngroupAndDelete: (ListGroupEntity) -> Unit,
     onJoinSharedList: () -> Unit,
     onScanToJoin: () -> Unit
 ) {
@@ -97,6 +113,10 @@ fun HomeScreen(
     val plannedCount = tasks.count { !it.isCompleted && (!it.dueDate.isNullOrBlank() || it.recurrenceRule != "none") }
     val defaultList = lists.find { it.isDefault }
     val customLists = lists.filter { !it.isDefault }
+    val groupIds = remember(groups) { groups.map { it.id }.toSet() }
+    val ungroupedCustomLists = remember(customLists, groupIds) {
+        customLists.filter { it.groupId.isNullOrBlank() || it.groupId !in groupIds }
+    }
 
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -341,44 +361,121 @@ fun HomeScreen(
                     )
                 }
 
-                items(customLists, key = { it.id }) { list ->
+                items(ungroupedCustomLists, key = { it.id }) { list ->
                     val count = tasks.count { !it.isCompleted && it.listId == list.id }
-                    val accent = CloudThemes.byKey(list.themeGradient).primaryColor
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenDestination(SelectedDestination.CustomList(list)) }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (list.icon.isBlank() || list.icon == "📋") {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.List,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(23.dp)
+                    CustomListRow(
+                        list = list,
+                        count = count,
+                        indented = false,
+                        onClick = { onOpenDestination(SelectedDestination.CustomList(list)) }
+                    )
+                }
+
+                items(groups, key = { "group_${it.id}" }) { group ->
+                    val memberLists = customLists.filter { it.groupId == group.id }
+                    var menuOpen by remember(group.id) { mutableStateOf(false) }
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleGroupCollapse(group) }
+                                .padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = group.name,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.TextPrimary,
+                                modifier = Modifier.weight(1f)
                             )
-                        } else {
-                            Text(list.icon, fontSize = 18.sp)
+                            Box {
+                                IconButton(
+                                    onClick = { menuOpen = true },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.MoreVert,
+                                        contentDescription = "分组操作",
+                                        tint = AppColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false },
+                                    modifier = Modifier.background(AppColors.Dialog)
+                                ) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Outlined.List, null, tint = AppColors.TextSecondary)
+                                        },
+                                        text = { Text("添加/删除列表", color = AppColors.TextPrimary) },
+                                        onClick = { menuOpen = false; onManageGroupLists(group) }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Edit, null, tint = AppColors.TextSecondary)
+                                        },
+                                        text = { Text("重命名组", color = AppColors.TextPrimary) },
+                                        onClick = { menuOpen = false; onRenameGroup(group) }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Workspaces, null, tint = AppColors.TextSecondary)
+                                        },
+                                        text = { Text("取消分组列表", color = AppColors.TextPrimary) },
+                                        onClick = { menuOpen = false; onUngroupAndDelete(group) }
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onToggleGroupCollapse(group) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (group.isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                                    contentDescription = if (group.isCollapsed) "展开" else "折叠",
+                                    tint = AppColors.TextSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
-                        Spacer(Modifier.size(18.dp))
-                        Text(
-                            text = list.name,
-                            fontSize = 16.sp,
-                            color = AppColors.TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (list.shareEnabled || list.memberCount > 1) {
-                            Icon(
-                                Icons.Outlined.Group,
-                                contentDescription = "共享",
-                                tint = AppColors.TextMuted,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.size(10.dp))
-                        }
-                        if (count > 0) {
-                            Text(text = "$count", fontSize = 14.sp, color = AppColors.TextSecondary)
+
+                        if (!group.isCollapsed) {
+                            if (memberLists.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onManageGroupLists(group) }
+                                        .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.5.dp)
+                                            .height(34.dp)
+                                            .background(AppColors.Divider)
+                                    )
+                                    Spacer(Modifier.size(22.dp))
+                                    Text(
+                                        text = "点击此处以添加列表",
+                                        fontSize = 14.sp,
+                                        color = AppColors.TextMuted
+                                    )
+                                }
+                            } else {
+                                memberLists.forEach { list ->
+                                    val count = tasks.count { !it.isCompleted && it.listId == list.id }
+                                    CustomListRow(
+                                        list = list,
+                                        count = count,
+                                        indented = true,
+                                        onClick = { onOpenDestination(SelectedDestination.CustomList(list)) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -387,7 +484,7 @@ fun HomeScreen(
             }
         }
 
-        // Exact Microsoft To Do bottom bar: "+ 新建列表" left, Join/QR right
+        // Microsoft To Do bottom bar: "+ 新建列表" left, Join / QR / Create Group right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -409,12 +506,71 @@ fun HomeScreen(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onJoinSharedList) {
-                    Icon(Icons.Outlined.Group, contentDescription = "输入共享码加入", tint = AppColors.TextSecondary, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Group, contentDescription = "输入共享码加入", tint = AppColors.TextSecondary, modifier = Modifier.size(21.dp))
                 }
                 IconButton(onClick = onScanToJoin) {
-                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码加入共享清单", tint = AppColors.TextSecondary, modifier = Modifier.size(21.dp))
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码加入共享清单", tint = AppColors.TextSecondary, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onCreateGroup) {
+                    Icon(Icons.Outlined.CreateNewFolder, contentDescription = "创建组", tint = AppColors.TextSecondary, modifier = Modifier.size(22.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CustomListRow(
+    list: ListEntity,
+    count: Int,
+    indented: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = CloudThemes.byKey(list.themeGradient).primaryColor
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = if (indented) 0.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (indented) {
+            Box(
+                modifier = Modifier
+                    .width(1.5.dp)
+                    .height(48.dp)
+                    .background(AppColors.Divider)
+            )
+            Spacer(Modifier.size(16.dp))
+        }
+        if (list.icon.isBlank() || list.icon == "📋") {
+            Icon(
+                Icons.AutoMirrored.Outlined.List,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(23.dp)
+            )
+        } else {
+            Text(list.icon, fontSize = 18.sp)
+        }
+        Spacer(Modifier.size(18.dp))
+        Text(
+            text = list.name,
+            fontSize = 16.sp,
+            color = AppColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        if (list.shareEnabled || list.memberCount > 1) {
+            Icon(
+                Icons.Outlined.Group,
+                contentDescription = "共享",
+                tint = AppColors.TextMuted,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(Modifier.size(10.dp))
+        }
+        if (count > 0) {
+            Text(text = "$count", fontSize = 14.sp, color = AppColors.TextSecondary)
         }
     }
 }

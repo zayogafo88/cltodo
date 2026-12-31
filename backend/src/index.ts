@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import type { AppEnv } from './types.ts';
 import { authRoutes } from './routes/auth.ts';
 import { listsRoutes } from './routes/lists.ts';
+import { groupsRoutes } from './routes/groups.ts';
 import { tasksRoutes } from './routes/tasks.ts';
 import { syncRoutes } from './routes/sync.ts';
 import { adminRoutes } from './routes/admin.ts';
@@ -29,6 +30,7 @@ app.get('/api/v1/health', (c) =>
 
 app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/lists', listsRoutes);
+app.route('/api/v1/groups', groupsRoutes);
 app.route('/api/v1/tasks', tasksRoutes);
 app.route('/api/v1/sync', syncRoutes);
 app.route('/api/v1/admin', adminRoutes);

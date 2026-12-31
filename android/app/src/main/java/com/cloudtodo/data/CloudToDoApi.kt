@@ -96,6 +96,7 @@ object CloudToDoApi {
                             shareCode = o.optString("share_code").takeIf { it.isNotBlank() && it != "null" },
                             memberCount = o.optInt("member_count", 1),
                             myRole = o.optString("my_role", "owner"),
+                            groupId = o.optString("group_id").takeIf { it.isNotBlank() && it != "null" },
                             updatedAt = o.optLong("updated_at", System.currentTimeMillis())
                         )
                     )
@@ -329,5 +330,98 @@ object CloudToDoApi {
                 .post(body.toString().toRequestBody(jsonType))
                 .build()
             executeJson(req).getJSONObject("list").getString("name")
+        }
+
+    // --- List Groups ---
+
+    suspend fun fetchGroups(baseUrl: String, token: String): List<ListGroupEntity> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/groups")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            val arr = executeJson(req).optJSONArray("groups") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        ListGroupEntity(
+                            id = o.getString("id"),
+                            name = o.getString("name"),
+                            isCollapsed = o.optInt("is_collapsed", 0) == 1,
+                            sortOrder = o.optLong("sort_order", 0L),
+                            updatedAt = o.optLong("updated_at", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
+    suspend fun createGroup(baseUrl: String, token: String, name: String): ListGroupEntity =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("name", name.trim())
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/groups")
+                .header("Authorization", "Bearer $token")
+                .post(body.toString().toRequestBody(jsonType))
+                .build()
+            val o = executeJson(req).getJSONObject("group")
+            ListGroupEntity(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                isCollapsed = o.optInt("is_collapsed", 0) == 1,
+                sortOrder = o.optLong("sort_order", 0L),
+                updatedAt = o.optLong("updated_at", System.currentTimeMillis())
+            )
+        }
+
+    suspend fun updateGroup(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        name: String? = null,
+        isCollapsed: Boolean? = null
+    ): Unit = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+        if (name != null) body.put("name", name.trim())
+        if (isCollapsed != null) body.put("is_collapsed", isCollapsed)
+        val req = Request.Builder()
+            .url("${normalize(baseUrl)}/api/v1/groups/$groupId")
+            .header("Authorization", "Bearer $token")
+            .patch(body.toString().toRequestBody(jsonType))
+            .build()
+        executeJson(req)
+    }
+
+    suspend fun deleteGroup(baseUrl: String, token: String, groupId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/groups/$groupId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun addListToGroup(baseUrl: String, token: String, groupId: String, listId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("list_id", listId)
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/groups/$groupId/lists")
+                .header("Authorization", "Bearer $token")
+                .post(body.toString().toRequestBody(jsonType))
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun removeListFromGroup(baseUrl: String, token: String, groupId: String, listId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${normalize(baseUrl)}/api/v1/groups/$groupId/lists/$listId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            executeJson(req)
         }
 }

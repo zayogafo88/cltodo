@@ -9,6 +9,13 @@ export type User = {
   is_active: number;
 };
 
+export type ListGroup = {
+  id: string;
+  name: string;
+  is_collapsed: number;
+  sort_order: number;
+};
+
 export type TodoList = {
   id: string;
   owner_id: string;
@@ -20,6 +27,7 @@ export type TodoList = {
   share_enabled: number;
   share_code: string | null;
   sort_order: number;
+  group_id?: string | null;
   my_role?: 'owner' | 'member';
   member_count?: number;
   pending_count?: number;
