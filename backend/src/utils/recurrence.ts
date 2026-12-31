@@ -42,9 +42,15 @@ export function computeNextDueDate(currentDateStr: string | null, rule: Recurren
   return todayDateString(next);
 }
 
-export function computeReminderAt(dueDate: string | null, dueTime: string | null): number | null {
+export function computeReminderAt(
+  dueDate: string | null,
+  dueTime: string | null,
+  tzOffsetMinutes?: number
+): number | null {
   if (!dueDate || !dueTime) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !/^\d{2}:\d{2}$/.test(dueTime)) return null;
-  const parsed = Date.parse(`${dueDate}T${dueTime}:00`);
-  return Number.isNaN(parsed) ? null : parsed;
+  const parsedUtc = Date.parse(`${dueDate}T${dueTime}:00Z`);
+  if (Number.isNaN(parsedUtc)) return null;
+  // JS getTimezoneOffset() returns minutes to add to local time to get UTC (e.g. UTC+8 -> -480)
+  return Number.isFinite(tzOffsetMinutes) ? parsedUtc + Number(tzOffsetMinutes) * 60_000 : parsedUtc;
 }

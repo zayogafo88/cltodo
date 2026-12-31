@@ -236,6 +236,39 @@ authRoutes.post('/logout', requireAuth, async (c) => {
   return c.json({ ok: true });
 });
 
+authRoutes.post('/change-password', requireAuth, async (c) => {
+  const authUser = c.get('user');
+  const currentSessionId = c.get('sessionId');
+  const body = await c.req.json<{ oldPassword?: string; newPassword?: string }>();
+  const oldPassword = body.oldPassword ?? '';
+  const newPassword = body.newPassword ?? '';
+
+  if (!oldPassword || newPassword.length < 6) {
+    return c.json({ error: '请输入当前密码，且新密码至少 6 位' }, 400);
+  }
+
+  const row = await c.env.DB.prepare(`SELECT password_hash, password_salt FROM users WHERE id = ?1`)
+    .bind(authUser.id)
+    .first<{ password_hash: string; password_salt: string }>();
+  if (!row || !(await verifyPassword(oldPassword, row.password_hash, row.password_salt))) {
+    return c.json({ error: '当前密码错误' }, 403);
+  }
+
+  const { hash, salt } = await hashPassword(newPassword);
+  const now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE users SET password_hash = ?1, password_salt = ?2, updated_at = ?3 WHERE id = ?4`).bind(
+      hash,
+      salt,
+      now,
+      authUser.id
+    ),
+    c.env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1 AND id != ?2`).bind(authUser.id, currentSessionId),
+  ]);
+
+  return c.json({ ok: true });
+});
+
 authRoutes.get('/me', requireAuth, async (c) => {
   return c.json({ user: c.get('user') });
 });

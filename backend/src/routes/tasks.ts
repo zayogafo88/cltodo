@@ -31,18 +31,47 @@ async function canAccessTask(db: D1Database, taskId: string, userId: string): Pr
     .first<{ list_id: string }>();
 }
 
+tasksRoutes.get('/smart-counts', async (c) => {
+  const user = c.get('user');
+  const today = c.req.query('today') || todayDateString();
+  const row = await c.env.DB.prepare(
+    `SELECT
+       SUM(CASE WHEN COALESCE(umd.my_day_date, t.my_day_date) = ?2 THEN 1 ELSE 0 END) AS myday,
+       SUM(CASE WHEN t.is_important = 1 THEN 1 ELSE 0 END) AS important,
+       SUM(CASE WHEN (t.due_date IS NOT NULL OR t.recurrence_rule != 'none') THEN 1 ELSE 0 END) AS planned
+     FROM tasks t
+     INNER JOIN list_members m ON m.list_id = t.list_id
+     INNER JOIN lists l ON l.id = t.list_id
+     LEFT JOIN user_my_day umd ON umd.task_id = t.id AND umd.user_id = ?1
+     WHERE m.user_id = ?1 AND t.deleted_at IS NULL AND l.deleted_at IS NULL AND t.is_completed = 0`
+  )
+    .bind(user.id, today)
+    .first<{ myday: number | null; important: number | null; planned: number | null }>();
+
+  return c.json({
+    myday: row?.myday ?? 0,
+    important: row?.important ?? 0,
+    planned: row?.planned ?? 0,
+  });
+});
+
 tasksRoutes.get('/', async (c) => {
   const user = c.get('user');
   const listId = c.req.query('listId');
   const smart = c.req.query('smart');
   const date = c.req.query('date');
   const month = c.req.query('month'); // YYYY-MM
+  const q = (c.req.query('q') ?? '').trim();
   const today = c.req.query('today') || todayDateString();
 
   const conditions: string[] = ['m.user_id = ?1', 't.deleted_at IS NULL', 'l.deleted_at IS NULL'];
   const params: unknown[] = [user.id];
 
-  if (listId) {
+  if (q) {
+    const like = `%${q}%`;
+    params.push(like, like);
+    conditions.push(`(t.title LIKE ?${params.length - 1} OR t.note LIKE ?${params.length})`);
+  } else if (listId) {
     params.push(listId);
     conditions.push(`t.list_id = ?${params.length}`);
   } else if (smart === 'myday') {

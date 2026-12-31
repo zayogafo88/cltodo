@@ -6,24 +6,30 @@ import type { ListMember, TodoList } from '../types.ts';
 
 type Props = {
   list: TodoList;
+  currentUserId: string;
   onClose: () => void;
   onUpdated: () => void;
+  onLeft?: () => void;
   onToast: (msg: string) => void;
 };
 
-export function ShareModal({ list, onClose, onUpdated, onToast }: Props) {
+export function ShareModal({ list, currentUserId, onClose, onUpdated, onLeft, onToast }: Props) {
   const [shareCode, setShareCode] = useState<string | null>(list.share_code);
   const [shareEnabled, setShareEnabled] = useState<boolean>(Boolean(list.share_enabled));
   const [members, setMembers] = useState<ListMember[]>([]);
   const [qrUrl, setQrUrl] = useState<string>('');
 
   async function loadMembers() {
-    const res = await apiFetch<{ members: ListMember[] }>(`/api/v1/lists/${list.id}/members`);
-    setMembers(res.members);
+    try {
+      const res = await apiFetch<{ members: ListMember[] }>(`/api/v1/lists/${list.id}/members`);
+      setMembers(res.members);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '加载成员失败');
+    }
   }
 
   useEffect(() => {
-    loadMembers().catch(() => {});
+    loadMembers();
   }, [list.id]);
 
   useEffect(() => {
@@ -36,28 +42,55 @@ export function ShareModal({ list, onClose, onUpdated, onToast }: Props) {
   }, [shareEnabled, shareCode]);
 
   async function enableOrResetShare() {
-    const res = await apiFetch<{ shareEnabled: boolean; shareCode: string }>(`/api/v1/lists/${list.id}/share`, {
-      method: 'POST',
-    });
-    setShareEnabled(res.shareEnabled);
-    setShareCode(res.shareCode);
-    onUpdated();
-    onToast(`共享邀请码已生成：${res.shareCode}`);
+    try {
+      const res = await apiFetch<{ shareEnabled: boolean; shareCode: string }>(`/api/v1/lists/${list.id}/share`, {
+        method: 'POST',
+      });
+      setShareEnabled(res.shareEnabled);
+      setShareCode(res.shareCode);
+      onUpdated();
+      onToast(`共享邀请码已生成：${res.shareCode}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '操作失败');
+    }
   }
 
   async function closeShare() {
-    await apiFetch(`/api/v1/lists/${list.id}/share`, { method: 'DELETE' });
-    setShareEnabled(false);
-    setShareCode(null);
-    onUpdated();
-    onToast('已关闭清单共享');
+    if (!window.confirm('关闭共享后，其他成员将立即失去该清单的访问权限，确定继续？')) return;
+    try {
+      await apiFetch(`/api/v1/lists/${list.id}/share`, { method: 'DELETE' });
+      setShareEnabled(false);
+      setShareCode(null);
+      setMembers((prev) => prev.filter((m) => m.role === 'owner'));
+      onUpdated();
+      onToast('已关闭共享并移除其他成员');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '关闭共享失败');
+    }
   }
 
   async function removeMember(userId: string, username: string) {
-    await apiFetch(`/api/v1/lists/${list.id}/members/${userId}`, { method: 'DELETE' });
-    setMembers((prev) => prev.filter((m) => m.id !== userId));
-    onUpdated();
-    onToast(`已移除成员 ${username}`);
+    try {
+      await apiFetch(`/api/v1/lists/${list.id}/members/${userId}`, { method: 'DELETE' });
+      setMembers((prev) => prev.filter((m) => m.id !== userId));
+      onUpdated();
+      onToast(`已移除成员 ${username}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '移除失败');
+    }
+  }
+
+  async function leaveSharedList() {
+    if (!window.confirm(`确定退出共享清单「${list.name}」？`)) return;
+    try {
+      await apiFetch(`/api/v1/lists/${list.id}/members/${currentUserId}`, { method: 'DELETE' });
+      onUpdated();
+      onLeft?.();
+      onClose();
+      onToast(`已退出清单「${list.name}」`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '退出失败');
+    }
   }
 
   const isOwner = list.my_role === 'owner';
@@ -142,6 +175,10 @@ export function ShareModal({ list, onClose, onUpdated, onToast }: Props) {
           {isOwner && shareEnabled ? (
             <button onClick={closeShare} className="text-xs text-rose-500 font-semibold hover:underline">
               关闭共享
+            </button>
+          ) : !isOwner ? (
+            <button onClick={leaveSharedList} className="text-xs text-rose-500 font-semibold hover:underline">
+              退出共享清单
             </button>
           ) : (
             <span />

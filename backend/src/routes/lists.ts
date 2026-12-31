@@ -173,9 +173,13 @@ listsRoutes.delete('/:id/share', async (c) => {
   if (list.owner_id !== user.id) return c.json({ error: '仅清单房主可关闭共享' }, 403);
 
   const now = Date.now();
-  await c.env.DB.prepare(`UPDATE lists SET share_enabled = 0, share_code = NULL, updated_at = ?1 WHERE id = ?2`)
-    .bind(now, listId)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE lists SET share_enabled = 0, share_code = NULL, updated_at = ?1 WHERE id = ?2`).bind(
+      now,
+      listId
+    ),
+    c.env.DB.prepare(`DELETE FROM list_members WHERE list_id = ?1 AND user_id != ?2`).bind(listId, list.owner_id),
+  ]);
 
   return c.json({ shareEnabled: false, shareCode: null });
 });
@@ -190,15 +194,22 @@ listsRoutes.post('/join', async (c) => {
     `SELECT * FROM lists WHERE share_code = ?1 AND share_enabled = 1 AND deleted_at IS NULL`
   )
     .bind(code)
-    .first<{ id: string; name: string }>();
+    .first<{ id: string; name: string; owner_id: string }>();
 
   if (!list) return c.json({ error: '共享邀请码无效或已关闭共享' }, 404);
+  if (list.owner_id === user.id) {
+    return c.json({ error: '你是该清单的房主，无需重复加入' }, 400);
+  }
+
+  const existing = await c.env.DB.prepare(`SELECT 1 FROM list_members WHERE list_id = ?1 AND user_id = ?2`)
+    .bind(list.id, user.id)
+    .first();
+  if (existing) {
+    return c.json({ error: '你已在该共享清单中，无需重复加入' }, 409);
+  }
 
   const now = Date.now();
-  await c.env.DB.prepare(
-    `INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?1, ?2, 'member', ?3)
-     ON CONFLICT(list_id, user_id) DO NOTHING`
-  )
+  await c.env.DB.prepare(`INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?1, ?2, 'member', ?3)`)
     .bind(list.id, user.id, now)
     .run();
 

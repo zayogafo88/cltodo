@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Download,
+  KeyRound,
   LogOut,
   Menu,
+  Pencil,
   Plus,
   QrCode,
   Search,
@@ -11,6 +13,7 @@ import {
   Shield,
   Star,
   Sun,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -37,13 +40,21 @@ type Mode =
   | { type: 'calendar' }
   | { type: 'admin' };
 
+type SmartCounts = { myday: number; important: number; planned: number };
+
 const SMART_META: Record<SmartViewKey, { name: string; icon: string; theme: string }> = {
   myday: { name: '我的一天', icon: '☀️', theme: 'theme-aurora' },
   important: { name: '重要', icon: '⭐', theme: 'theme-rose' },
   planned: { name: '计划内', icon: '📅', theme: 'theme-forest' },
 };
 
-function quickTimePreset(preset: 'today14' | 'tonight19' | 'tomorrow09' | 'plus1h'): { date: string; time: string; label: string } {
+const LIST_ICON_CHOICES = ['📋', '🏠', '🛒', '💼', '📚', '💪', '✈️', '💡', '🎯', '🎵', '🍔', '⚡'];
+
+function quickTimePreset(preset: 'today14' | 'tonight19' | 'tomorrow09' | 'plus1h'): {
+  date: string;
+  time: string;
+  label: string;
+} {
   const now = new Date();
   const fmtDate = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -64,7 +75,20 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
 
-  const [lists, setLists] = useState<TodoList[]>([]);
+  const [lists, setLists] = useState<TodoList[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cloudtodo_cache_lists') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [smartCounts, setSmartCounts] = useState<SmartCounts>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cloudtodo_cache_counts') || '{"myday":0,"important":0,"planned":0}');
+    } catch {
+      return { myday: 0, important: 0, planned: 0 };
+    }
+  });
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [mode, setMode] = useState<Mode>({ type: 'smart', key: 'myday' });
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -80,9 +104,19 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [newListOpen, setNewListOpen] = useState(false);
   const [newListName, setNewListName] = useState('');
+  const [newListIcon, setNewListIcon] = useState('📋');
+
+  const [editListModal, setEditListModal] = useState<TodoList | null>(null);
+  const [editListName, setEditListName] = useState('');
+  const [editListIcon, setEditListIcon] = useState('📋');
+
   const [gearOpen, setGearOpen] = useState(false);
   const [appQrOpen, setAppQrOpen] = useState(false);
   const [appQrUrl, setAppQrUrl] = useState('');
+  const [pwdOpen, setPwdOpen] = useState(false);
+  const [oldPwd, setOldPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+
   const [fontSize, setFontSize] = useState<number>(() => {
     const saved = Number(localStorage.getItem('cloudtodo_font_size'));
     return [15, 17, 19, 21].includes(saved) ? saved : 17;
@@ -120,32 +154,50 @@ export default function App() {
       .finally(() => setBootLoading(false));
   }, []);
 
-  const fetchLists = useCallback(async () => {
+  const fetchCountsAndLists = useCallback(async () => {
     if (!user) return;
-    const res = await apiFetch<{ lists: TodoList[] }>('/api/v1/lists');
-    setLists(res.lists);
+    const today = localTodayString();
+    const [listsRes, countsRes] = await Promise.all([
+      apiFetch<{ lists: TodoList[] }>('/api/v1/lists'),
+      apiFetch<SmartCounts>(`/api/v1/tasks/smart-counts?today=${today}`),
+    ]);
+    setLists(listsRes.lists);
+    setSmartCounts(countsRes);
+    localStorage.setItem('cloudtodo_cache_lists', JSON.stringify(listsRes.lists));
+    localStorage.setItem('cloudtodo_cache_counts', JSON.stringify(countsRes));
   }, [user]);
 
   const fetchTasks = useCallback(async () => {
     if (!user) return;
     const today = localTodayString();
+    const q = search.trim();
     let qs = `today=${today}`;
-    if (mode.type === 'smart') qs += `&smart=${mode.key}`;
-    else if (mode.type === 'list') qs += `&listId=${mode.id}`;
-    else return;
+    if (q) {
+      qs += `&q=${encodeURIComponent(q)}`;
+    } else if (mode.type === 'smart') {
+      qs += `&smart=${mode.key}`;
+    } else if (mode.type === 'list') {
+      qs += `&listId=${mode.id}`;
+    } else {
+      return;
+    }
     const res = await apiFetch<{ tasks: TaskItem[] }>(`/api/v1/tasks?${qs}`);
     setTasks(res.tasks);
-  }, [user, mode]);
+  }, [user, mode, search]);
 
   useEffect(() => {
-    if (user) fetchLists().catch(() => {});
-  }, [user, fetchLists]);
+    if (user) fetchCountsAndLists().catch(() => {});
+  }, [user, fetchCountsAndLists]);
 
   useEffect(() => {
-    if (user && (mode.type === 'smart' || mode.type === 'list')) {
-      fetchTasks().catch(() => {});
+    if (!user) return;
+    if (search.trim() || mode.type === 'smart' || mode.type === 'list') {
+      const id = window.setTimeout(() => {
+        fetchTasks().catch(() => {});
+      }, search.trim() ? 180 : 0);
+      return () => window.clearTimeout(id);
     }
-  }, [user, mode, fetchTasks]);
+  }, [user, mode, search, fetchTasks]);
 
   // Handle ?join=XXXXXX deep link
   useEffect(() => {
@@ -159,15 +211,17 @@ export default function App() {
     }
   }, [user]);
 
-  // Periodic lightweight sync polling (25s)
+  // Periodic background sync (30s)
   useEffect(() => {
     if (!user) return;
     const timer = window.setInterval(() => {
-      fetchLists().catch(() => {});
-      if (mode.type === 'smart' || mode.type === 'list') fetchTasks().catch(() => {});
-    }, 25_000);
+      fetchCountsAndLists().catch(() => {});
+      if (search.trim() || mode.type === 'smart' || mode.type === 'list') {
+        fetchTasks().catch(() => {});
+      }
+    }, 30_000);
     return () => window.clearInterval(timer);
-  }, [user, mode, fetchLists, fetchTasks]);
+  }, [user, mode, search, fetchCountsAndLists, fetchTasks]);
 
   const activeList = useMemo(
     () => (mode.type === 'list' ? lists.find((l) => l.id === mode.id) ?? null : null),
@@ -179,86 +233,240 @@ export default function App() {
     [tasks, selectedTaskId]
   );
 
-  const filteredTasks = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return tasks;
-    return tasks.filter(
-      (t) => t.title.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q)
-    );
-  }, [tasks, search]);
+  const pendingTasks = useMemo(() => tasks.filter((t) => !t.is_completed), [tasks]);
+  const completedTasks = useMemo(() => tasks.filter((t) => Boolean(t.is_completed)), [tasks]);
 
-  const pendingTasks = useMemo(() => filteredTasks.filter((t) => !t.is_completed), [filteredTasks]);
-  const completedTasks = useMemo(() => filteredTasks.filter((t) => Boolean(t.is_completed)), [filteredTasks]);
+  // --- Optimistic 0ms Handlers (Background API Sync + Rollback on Failure) ---
 
   async function handleAddTask() {
     const title = quickTitle.trim();
-    if (!title) return;
+    if (!title || !user) return;
     const today = localTodayString();
     const defaultList = lists.find((l) => l.is_default);
-    const targetListId = mode.type === 'list' ? mode.id : defaultList?.id;
-    await apiFetch('/api/v1/tasks', {
-      method: 'POST',
-      body: JSON.stringify({
-        list_id: targetListId,
-        title,
-        is_important: mode.type === 'smart' && mode.key === 'important',
-        my_day_date: mode.type === 'smart' && mode.key === 'myday' ? today : null,
-        due_date: quickPreset?.date ?? (mode.type === 'smart' && mode.key === 'planned' ? today : null),
-        due_time: quickPreset?.time ?? null,
-      }),
-    });
+    const targetListId = mode.type === 'list' ? mode.id : defaultList?.id || '';
+    const tempId = `temp-${Date.now()}`;
+    const isImportant = mode.type === 'smart' && mode.key === 'important';
+    const myDayDate = mode.type === 'smart' && mode.key === 'myday' ? today : null;
+    const dueDate = quickPreset?.date ?? (mode.type === 'smart' && mode.key === 'planned' ? today : null);
+    const dueTime = quickPreset?.time ?? null;
+
+    const optimistic: TaskItem = {
+      id: tempId,
+      list_id: targetListId,
+      creator_id: user.id,
+      creator_username: user.username,
+      list_name: lists.find((l) => l.id === targetListId)?.name,
+      title,
+      note: '',
+      is_completed: 0,
+      completed_at: null,
+      is_important: isImportant ? 1 : 0,
+      my_day_date: myDayDate,
+      due_date: dueDate,
+      due_time: dueTime,
+      duration_minutes: 60,
+      reminder_at: null,
+      recurrence_rule: 'none',
+      steps: [],
+    };
+
     setQuickTitle('');
     setQuickPreset(null);
-    await Promise.all([fetchTasks(), fetchLists()]);
-    showToast('已添加任务');
+    setTasks((prev) => [optimistic, ...prev]);
+
+    try {
+      const res = await apiFetch<{ task: TaskItem }>('/api/v1/tasks', {
+        method: 'POST',
+        body: JSON.stringify({
+          list_id: targetListId,
+          title,
+          is_important: isImportant,
+          my_day_date: myDayDate,
+          due_date: dueDate,
+          due_time: dueTime,
+        }),
+      });
+      setTasks((prev) => prev.map((t) => (t.id === tempId ? res.task : t)));
+      fetchCountsAndLists().catch(() => {});
+    } catch (err) {
+      setTasks((prev) => prev.filter((t) => t.id !== tempId));
+      showToast(err instanceof Error ? err.message : '添加任务失败');
+    }
   }
 
   async function handleToggleComplete(taskId: string) {
-    const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, { method: 'POST' });
-    if (res.nextTask) showToast('已完成重复任务，已自动生成下一期');
-    await Promise.all([fetchTasks(), fetchLists()]);
+    const prevTasks = tasks;
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const nextCompleted = target.is_completed ? 0 : 1;
+
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, is_completed: nextCompleted } : t))
+    );
+
+    try {
+      const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ completed: Boolean(nextCompleted) }),
+      });
+      if (res.nextTask) {
+        setTasks((prev) => [{ ...(res.nextTask as TaskItem), steps: [] }, ...prev]);
+        showToast('已完成重复任务，已自动生成下一期');
+      }
+      fetchCountsAndLists().catch(() => {});
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : '更新状态失败');
+    }
   }
 
   async function handleUpdateTask(taskId: string, patch: Partial<TaskItem>) {
-    await apiFetch(`/api/v1/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(patch) });
-    await Promise.all([fetchTasks(), fetchLists()]);
+    const prevTasks = tasks;
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
+
+    try {
+      const res = await apiFetch<{ task: TaskItem }>(`/api/v1/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      fetchCountsAndLists().catch(() => {});
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : '保存失败');
+    }
   }
 
   async function handleDeleteTask(taskId: string) {
-    await apiFetch(`/api/v1/tasks/${taskId}`, { method: 'DELETE' });
+    const prevTasks = tasks;
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
     if (selectedTaskId === taskId) setSelectedTaskId(null);
-    await Promise.all([fetchTasks(), fetchLists()]);
-    showToast('已删除任务');
+
+    try {
+      await apiFetch(`/api/v1/tasks/${taskId}`, { method: 'DELETE' });
+      fetchCountsAndLists().catch(() => {});
+      showToast('已删除任务');
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : '删除失败');
+    }
   }
 
   async function handleAddStep(taskId: string, title: string) {
-    await apiFetch(`/api/v1/tasks/${taskId}/steps`, { method: 'POST', body: JSON.stringify({ title }) });
-    await fetchTasks();
+    const tempId = `temp-step-${Date.now()}`;
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? { ...t, steps: [...t.steps, { id: tempId, task_id: taskId, title, is_completed: 0, sort_order: t.steps.length }] }
+          : t
+      )
+    );
+    try {
+      const res = await apiFetch<{ step: TaskItem['steps'][number] }>(`/api/v1/tasks/${taskId}/steps`, {
+        method: 'POST',
+        body: JSON.stringify({ title }),
+      });
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, steps: t.steps.map((s) => (s.id === tempId ? res.step : s)) } : t
+        )
+      );
+    } catch (err) {
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? { ...t, steps: t.steps.filter((s) => s.id !== tempId) } : t))
+      );
+      showToast(err instanceof Error ? err.message : '添加子任务失败');
+    }
   }
 
   async function handleToggleStep(stepId: string, completed: boolean) {
-    await apiFetch(`/api/v1/tasks/steps/${stepId}`, { method: 'PATCH', body: JSON.stringify({ is_completed: completed }) });
-    await fetchTasks();
+    const prevTasks = tasks;
+    setTasks((prev) =>
+      prev.map((t) => ({
+        ...t,
+        steps: t.steps.map((s) => (s.id === stepId ? { ...s, is_completed: completed ? 1 : 0 } : s)),
+      }))
+    );
+    try {
+      await apiFetch(`/api/v1/tasks/steps/${stepId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_completed: completed }),
+      });
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : '更新子任务失败');
+    }
   }
 
   async function handleDeleteStep(stepId: string) {
-    await apiFetch(`/api/v1/tasks/steps/${stepId}`, { method: 'DELETE' });
-    await fetchTasks();
+    const prevTasks = tasks;
+    setTasks((prev) =>
+      prev.map((t) => ({ ...t, steps: t.steps.filter((s) => s.id !== stepId) }))
+    );
+    try {
+      await apiFetch(`/api/v1/tasks/steps/${stepId}`, { method: 'DELETE' });
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : '删除子任务失败');
+    }
   }
 
   async function handleCreateList(e: React.FormEvent) {
     e.preventDefault();
     const name = newListName.trim();
     if (!name) return;
-    const res = await apiFetch<{ list: TodoList }>('/api/v1/lists', {
-      method: 'POST',
-      body: JSON.stringify({ name, icon: '📋', theme_gradient: 'theme-aurora' }),
-    });
-    setNewListName('');
-    setNewListOpen(false);
-    await fetchLists();
-    setMode({ type: 'list', id: res.list.id });
-    showToast(`已新建清单「${name}」`);
+    try {
+      const res = await apiFetch<{ list: TodoList }>('/api/v1/lists', {
+        method: 'POST',
+        body: JSON.stringify({ name, icon: newListIcon, theme_gradient: 'theme-aurora' }),
+      });
+      setNewListName('');
+      setNewListIcon('📋');
+      setNewListOpen(false);
+      setLists((prev) => [...prev, res.list]);
+      setMode({ type: 'list', id: res.list.id });
+      showToast(`已新建清单「${name}」`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '新建清单失败');
+    }
+  }
+
+  async function handleSaveEditList(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editListModal) return;
+    const name = editListName.trim();
+    if (!name) return;
+    const id = editListModal.id;
+    const prevLists = lists;
+    setLists((prev) => prev.map((l) => (l.id === id ? { ...l, name, icon: editListIcon } : l)));
+    setEditListModal(null);
+
+    try {
+      await apiFetch(`/api/v1/lists/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name, icon: editListIcon }),
+      });
+      showToast('已更新清单');
+    } catch (err) {
+      setLists(prevLists);
+      showToast(err instanceof Error ? err.message : '更新清单失败');
+    }
+  }
+
+  async function handleDeleteList(list: TodoList) {
+    if (!window.confirm(`确定删除清单「${list.name}」及其全部任务？此操作不可撤销。`)) return;
+    try {
+      await apiFetch(`/api/v1/lists/${list.id}`, { method: 'DELETE' });
+      setEditListModal(null);
+      setLists((prev) => prev.filter((l) => l.id !== list.id));
+      if (mode.type === 'list' && mode.id === list.id) {
+        setMode({ type: 'smart', key: 'myday' });
+      }
+      fetchCountsAndLists().catch(() => {});
+      showToast(`已删除清单「${list.name}」`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '删除清单失败');
+    }
   }
 
   async function handleJoinSharedList(e: React.FormEvent) {
@@ -270,7 +478,7 @@ export default function App() {
       });
       setJoinOpen(false);
       setJoinCode('');
-      await fetchLists();
+      await fetchCountsAndLists();
       setMode({ type: 'list', id: res.list.id });
       showToast(`已加入共享清单「${res.list.name}」`);
     } catch (err) {
@@ -280,11 +488,33 @@ export default function App() {
 
   async function handleChangeTheme(themeKey: string) {
     if (!activeList) return;
-    await apiFetch(`/api/v1/lists/${activeList.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ theme_gradient: themeKey }),
-    });
-    await fetchLists();
+    const prevLists = lists;
+    setLists((prev) => prev.map((l) => (l.id === activeList.id ? { ...l, theme_gradient: themeKey } : l)));
+    try {
+      await apiFetch(`/api/v1/lists/${activeList.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ theme_gradient: themeKey }),
+      });
+    } catch (err) {
+      setLists(prevLists);
+      showToast(err instanceof Error ? err.message : '切换主题失败');
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/v1/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ oldPassword: oldPwd, newPassword: newPwd }),
+      });
+      setPwdOpen(false);
+      setOldPwd('');
+      setNewPwd('');
+      showToast('密码已更新，其他设备已自动下线');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '修改密码失败');
+    }
   }
 
   async function handleLogout() {
@@ -301,12 +531,20 @@ export default function App() {
     return <AuthView onAuthed={(u) => setUser(u)} />;
   }
 
-  const headerTitle =
-    mode.type === 'smart' ? SMART_META[mode.key].name : activeList ? activeList.name : '';
-  const headerIcon =
-    mode.type === 'smart' ? SMART_META[mode.key].icon : activeList ? activeList.icon : '';
-  const canvasTheme =
-    mode.type === 'smart' ? SMART_META[mode.key].theme : activeList?.theme_gradient || 'theme-aurora';
+  const isSearching = Boolean(search.trim());
+  const headerTitle = isSearching
+    ? `搜索：${search.trim()}`
+    : mode.type === 'smart'
+      ? SMART_META[mode.key].name
+      : activeList
+        ? activeList.name
+        : '';
+  const headerIcon = isSearching ? '🔍' : mode.type === 'smart' ? SMART_META[mode.key].icon : activeList?.icon || '';
+  const canvasTheme = isSearching
+    ? 'theme-graphite'
+    : mode.type === 'smart'
+      ? SMART_META[mode.key].theme
+      : activeList?.theme_gradient || 'theme-aurora';
 
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-white text-slate-800">
@@ -317,7 +555,7 @@ export default function App() {
 
       {/* Left Sidebar */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-[260px] bg-slate-50 border-r border-slate-200 flex flex-col justify-between p-3 transition-transform duration-200 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-[264px] bg-slate-50 border-r border-slate-200 flex flex-col justify-between p-3 transition-transform duration-200 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -332,6 +570,7 @@ export default function App() {
                 <div className="text-[11px] text-emerald-600">已连接云端 D1</div>
               </div>
             </div>
+
             <div className="relative">
               <button
                 type="button"
@@ -377,6 +616,15 @@ export default function App() {
 
                     <button
                       type="button"
+                      onClick={() => { setGearOpen(false); setPwdOpen(true); }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <KeyRound className="w-4 h-4 text-slate-500" />
+                      <span>修改登录密码</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => {
                         setGearOpen(false);
                         downloadBackupJson('user').then(() => showToast('已导出个人备份 JSON')).catch(() => showToast('导出失败'));
@@ -418,37 +666,51 @@ export default function App() {
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
-              placeholder="搜索任务..."
+              placeholder="全局搜索任务、备注..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              className="w-full pl-9 pr-8 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           <div className="space-y-1">
             {(
               [
-                { key: 'myday', label: '我的一天', icon: <Sun className="w-4 h-4 text-blue-500" /> },
-                { key: 'important', label: '重要', icon: <Star className="w-4 h-4 text-rose-500" /> },
-                { key: 'planned', label: '计划内', icon: <Calendar className="w-4 h-4 text-emerald-600" /> },
+                { key: 'myday', label: '我的一天', icon: <Sun className="w-4 h-4 text-blue-500" />, count: smartCounts.myday },
+                { key: 'important', label: '重要', icon: <Star className="w-4 h-4 text-rose-500" />, count: smartCounts.important },
+                { key: 'planned', label: '计划内', icon: <Calendar className="w-4 h-4 text-emerald-600" />, count: smartCounts.planned },
               ] as const
             ).map((item) => {
-              const active = mode.type === 'smart' && mode.key === item.key;
+              const active = !isSearching && mode.type === 'smart' && mode.key === item.key;
               return (
                 <button
                   key={item.key}
-                  onClick={() => { setMode({ type: 'smart', key: item.key }); setSidebarOpen(false); }}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
+                  onClick={() => { setSearch(''); setMode({ type: 'smart', key: item.key }); setSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
                     active ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
                   }`}
                 >
-                  {item.icon}
-                  <span>{item.label}</span>
+                  <span className="flex items-center gap-2.5">
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </span>
+                  <span className={`text-xs ${active ? 'text-indigo-600 font-bold' : 'text-slate-400'}`}>
+                    {item.count || ''}
+                  </span>
                 </button>
               );
             })}
             <button
-              onClick={() => { setMode({ type: 'calendar' }); setSidebarOpen(false); }}
+              onClick={() => { setSearch(''); setMode({ type: 'calendar' }); setSidebarOpen(false); }}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
                 mode.type === 'calendar' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
               }`}
@@ -469,11 +731,11 @@ export default function App() {
 
           <div className="space-y-1">
             {lists.map((l) => {
-              const active = mode.type === 'list' && mode.id === l.id;
+              const active = !isSearching && mode.type === 'list' && mode.id === l.id;
               return (
                 <button
                   key={l.id}
-                  onClick={() => { setMode({ type: 'list', id: l.id }); setSidebarOpen(false); }}
+                  onClick={() => { setSearch(''); setMode({ type: 'list', id: l.id }); setSidebarOpen(false); }}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
                     active ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
                   }`}
@@ -508,22 +770,22 @@ export default function App() {
             <Menu className="w-5 h-5" />
           </button>
           <span className="text-sm font-bold text-slate-800">CloudToDo</span>
-          <button onClick={() => setMode({ type: 'calendar' })} className="p-1.5 rounded-lg text-indigo-600">
+          <button onClick={() => { setSearch(''); setMode({ type: 'calendar' }); }} className="p-1.5 rounded-lg text-indigo-600">
             <Calendar className="w-5 h-5" />
           </button>
         </div>
 
-        {mode.type === 'calendar' ? (
+        {!isSearching && mode.type === 'calendar' ? (
           <CalendarTimelineView
             lists={lists}
             defaultListId={activeList?.id ?? null}
-            onChanged={() => fetchLists()}
+            onChanged={() => fetchCountsAndLists()}
             onToast={showToast}
           />
-        ) : mode.type === 'admin' ? (
+        ) : !isSearching && mode.type === 'admin' ? (
           <AdminView onToast={showToast} />
         ) : (
-          <div className="flex-1 flex overflow-hidden">
+          <div className="flex-1 flex overflow-hidden relative">
             <main className={`flex-1 ${canvasTheme} p-4 sm:p-6 flex flex-col justify-between overflow-y-auto`}>
               <div className="space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3 text-white">
@@ -531,11 +793,24 @@ export default function App() {
                     <h2 className="text-2xl font-bold flex items-center gap-2 drop-shadow-sm">
                       <span>{headerIcon}</span>
                       <span>{headerTitle}</span>
+                      {!isSearching && activeList && !activeList.is_default && (
+                        <button
+                          onClick={() => {
+                            setEditListModal(activeList);
+                            setEditListName(activeList.name);
+                            setEditListIcon(activeList.icon);
+                          }}
+                          title="重命名或更换图标"
+                          className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </h2>
-                    <p className="text-xs text-white/85 mt-1">{localTodayString()}</p>
+                    <p className="text-xs text-white/85 mt-1">{isSearching ? `共找到 ${tasks.length} 条匹配任务` : localTodayString()}</p>
                   </div>
 
-                  {activeList && (
+                  {!isSearching && activeList && (
                     <div className="flex items-center gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 bg-black/20 backdrop-blur-md px-2.5 py-1.5 rounded-full">
                         {THEME_OPTIONS.map((opt) => (
@@ -563,7 +838,7 @@ export default function App() {
                 <div className="space-y-2">
                   {pendingTasks.length === 0 && (
                     <div className="rounded-2xl bg-white/15 backdrop-blur-md p-6 text-center text-white text-xs">
-                      暂无待办任务，在下方快速添加一条吧
+                      {isSearching ? '没有找到匹配的任务' : '暂无待办任务，在下方快速添加一条吧'}
                     </div>
                   )}
                   {pendingTasks.map((t) => {
@@ -583,7 +858,7 @@ export default function App() {
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-semibold text-slate-800">{t.title}</div>
                           <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 mt-1 text-xs text-slate-500">
-                            {mode.type === 'smart' && t.list_name && <span>{t.list_name}</span>}
+                            {(isSearching || mode.type === 'smart') && t.list_name && <span>{t.list_name}</span>}
                             {t.due_date && (
                               <span className="text-indigo-600 font-medium">
                                 ⏰ {t.due_date.slice(5)} {t.due_time || '全天'}
@@ -593,6 +868,7 @@ export default function App() {
                               <span className="text-emerald-600 font-medium">🔁 {RECURRENCE_LABELS[t.recurrence_rule]}</span>
                             )}
                             {t.steps.length > 0 && <span>☑️ {doneSteps}/{t.steps.length}</span>}
+                            {t.note && <span>📝 备注</span>}
                           </div>
                         </div>
                         <button
@@ -637,52 +913,55 @@ export default function App() {
               </div>
 
               {/* Quick Add Bar */}
-              <div className="mt-6 bg-white/95 backdrop-blur-md rounded-2xl p-3 shadow-xl space-y-2">
-                <div className="flex items-center gap-2.5">
-                  <Plus className="w-5 h-5 text-indigo-600 shrink-0" />
-                  <input
-                    type="text"
-                    placeholder="添加任务，按回车创建..."
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleAddTask()}
-                    className="flex-1 bg-transparent text-sm focus:outline-none min-w-0"
-                  />
-                  <button
-                    onClick={handleAddTask}
-                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0"
-                  >
-                    添加
-                  </button>
+              {!isSearching && (
+                <div className="mt-6 bg-white/95 backdrop-blur-md rounded-2xl p-3 shadow-xl space-y-2">
+                  <div className="flex items-center gap-2.5">
+                    <Plus className="w-5 h-5 text-indigo-600 shrink-0" />
+                    <input
+                      type="text"
+                      placeholder="添加任务，按回车创建..."
+                      value={quickTitle}
+                      onChange={(e) => setQuickTitle(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleAddTask()}
+                      className="flex-1 bg-transparent text-sm focus:outline-none min-w-0"
+                    />
+                    <button
+                      onClick={handleAddTask}
+                      className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0"
+                    >
+                      添加
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+                    {(
+                      [
+                        ['today14', '今天 14:00'],
+                        ['tonight19', '今晚 19:00'],
+                        ['tomorrow09', '明天 09:00'],
+                        ['plus1h', '1 小时后'],
+                      ] as const
+                    ).map(([key, label]) => {
+                      const active = quickPreset?.label === label;
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                            active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-indigo-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
-                  {(
-                    [
-                      ['today14', '今天 14:00'],
-                      ['tonight19', '今晚 19:00'],
-                      ['tomorrow09', '明天 09:00'],
-                      ['plus1h', '1 小时后'],
-                    ] as const
-                  ).map(([key, label]) => {
-                    const active = quickPreset?.label === label;
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
-                          active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-indigo-50'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
             </main>
 
+            {/* Desktop Task Drawer */}
             {selectedTask && (
-              <div className="hidden md:block w-[320px] shrink-0 h-full">
+              <div className="hidden md:block w-[330px] shrink-0 h-full">
                 <TaskDrawer
                   task={selectedTask}
                   lists={lists}
@@ -696,6 +975,25 @@ export default function App() {
                 />
               </div>
             )}
+
+            {/* Mobile Task Drawer Overlay */}
+            {selectedTask && (
+              <div className="md:hidden fixed inset-0 z-50 bg-black/45 flex items-end">
+                <div className="w-full h-[88vh] rounded-t-3xl overflow-hidden bg-slate-50 shadow-2xl">
+                  <TaskDrawer
+                    task={selectedTask}
+                    lists={lists}
+                    onClose={() => setSelectedTaskId(null)}
+                    onUpdate={handleUpdateTask}
+                    onToggleComplete={handleToggleComplete}
+                    onDelete={handleDeleteTask}
+                    onAddStep={handleAddStep}
+                    onToggleStep={handleToggleStep}
+                    onDeleteStep={handleDeleteStep}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -704,20 +1002,36 @@ export default function App() {
       {shareModalList && (
         <ShareModal
           list={shareModalList}
+          currentUserId={user.id}
           onClose={() => setShareModalList(null)}
-          onUpdated={fetchLists}
+          onUpdated={() => fetchCountsAndLists().catch(() => {})}
+          onLeft={() => setMode({ type: 'smart', key: 'myday' })}
           onToast={showToast}
         />
       )}
 
       {newListOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateList} className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+          <form onSubmit={handleCreateList} className="w-full max-w-[380px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">新建自定义清单</h3>
               <button type="button" onClick={() => setNewListOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
                 <X className="w-4 h-4" />
               </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {LIST_ICON_CHOICES.map((ic) => (
+                <button
+                  key={ic}
+                  type="button"
+                  onClick={() => setNewListIcon(ic)}
+                  className={`w-9 h-9 rounded-xl text-base flex items-center justify-center transition ${
+                    newListIcon === ic ? 'bg-indigo-100 ring-2 ring-indigo-500' : 'bg-slate-100 hover:bg-slate-200'
+                  }`}
+                >
+                  {ic}
+                </button>
+              ))}
             </div>
             <input
               type="text"
@@ -731,6 +1045,57 @@ export default function App() {
             <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
               创建清单
             </button>
+          </form>
+        </div>
+      )}
+
+      {editListModal && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEditList} className="w-full max-w-[380px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">编辑清单</h3>
+              <button type="button" onClick={() => setEditListModal(null)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {LIST_ICON_CHOICES.map((ic) => (
+                <button
+                  key={ic}
+                  type="button"
+                  onClick={() => setEditListIcon(ic)}
+                  className={`w-9 h-9 rounded-xl text-base flex items-center justify-center transition ${
+                    editListIcon === ic ? 'bg-indigo-100 ring-2 ring-indigo-500' : 'bg-slate-100 hover:bg-slate-200'
+                  }`}
+                >
+                  {ic}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={editListName}
+              onChange={(e) => setEditListName(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {editListModal.my_role === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteList(editListModal)}
+                  className="px-3 py-2 rounded-xl text-rose-500 hover:bg-rose-50 text-xs font-semibold flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> 删除清单
+                </button>
+              ) : (
+                <span />
+              )}
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+                保存
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -756,6 +1121,39 @@ export default function App() {
             />
             <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
               加入共享清单
+            </button>
+          </form>
+        </div>
+      )}
+
+      {pwdOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form onSubmit={handleChangePassword} className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">修改登录密码</h3>
+              <button type="button" onClick={() => setPwdOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="password"
+              required
+              placeholder="当前密码"
+              value={oldPwd}
+              onChange={(e) => setOldPwd(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="新密码（至少 6 位）"
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+              确认修改
             </button>
           </form>
         </div>
