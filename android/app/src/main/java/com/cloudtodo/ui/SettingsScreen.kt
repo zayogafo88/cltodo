@@ -388,6 +388,47 @@ fun SettingsScreen(
                 }
             }
 
+            // Section 4.5: Home Screen Widget (one-tap pin!)
+            SectionHeader("桌面小组件")
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface,
+                border = cardBorder,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("CloudToDo 待办列表", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                        Text("支持直接在桌面勾选完成、星标和刷新", fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Spacer(Modifier.size(10.dp))
+                    Button(
+                        onClick = {
+                            val mgr = android.appwidget.AppWidgetManager.getInstance(context)
+                            val provider = android.content.ComponentName(context, com.cloudtodo.widget.MyDayWidgetReceiver::class.java)
+                            if (mgr.isRequestPinAppWidgetSupported) {
+                                val ok = mgr.requestPinAppWidget(provider, null, null)
+                                onToast(if (ok) "请在系统弹窗中确认添加到桌面" else "请在手机桌面长按空白处 → 小组件 → CloudToDo 添加")
+                            } else {
+                                onToast("当前桌面不支持自动添加，请长按桌面空白处 → 小组件 → 找到 CloudToDo")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AppColors.AccentBlue,
+                            contentColor = AppColors.OnAccent
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("添加到桌面", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
             // Section 5: Logout
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -410,7 +451,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "CloudToDo Android · v2.3.0",
+                text = "CloudToDo Android · v2.4.0",
                 fontSize = 12.sp,
                 color = AppColors.TextMuted,
                 modifier = Modifier

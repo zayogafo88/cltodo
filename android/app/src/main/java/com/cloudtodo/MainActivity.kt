@@ -1,6 +1,7 @@
 package com.cloudtodo
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
@@ -56,9 +57,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,10 +77,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cloudtodo.data.CloudToDoApi
 import com.cloudtodo.data.ListEntity
 import com.cloudtodo.data.LocalDatabase
 import com.cloudtodo.data.ServerPrefs
+import com.cloudtodo.data.SyncManager
 import com.cloudtodo.data.TaskEntity
 import com.cloudtodo.data.TaskStepDto
 import com.cloudtodo.notification.AlarmScheduler
@@ -95,9 +102,13 @@ import com.cloudtodo.ui.SelectedDestination
 import com.cloudtodo.ui.SettingsScreen
 import com.cloudtodo.ui.ShareListSheet
 import com.cloudtodo.ui.TaskDetailScreen
+import com.cloudtodo.widget.MyDayWidget
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
@@ -105,10 +116,15 @@ private val LIST_ICONS = listOf("📋", "🏠", "🛒", "💼", "📚", "💪", 
 private const val TOKEN_LOADING = "__CLOUDTODO_LOADING__"
 
 class MainActivity : ComponentActivity() {
+    private val widgetActionState = mutableStateOf<String?>(null)
+    private val widgetActionNonce = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         AlarmScheduler.ensureChannel(this)
+        handleIncomingIntent(intent)
+
         setContent {
             val prefs = remember { ServerPrefs(this) }
             val themeMode by prefs.themeMode.collectAsState(initial = "system")
@@ -166,10 +182,28 @@ class MainActivity : ComponentActivity() {
                     CloudToDoRoot(
                         activity = this,
                         prefs = prefs,
-                        themeMode = themeMode
+                        themeMode = themeMode,
+                        widgetAction = widgetActionState.value,
+                        widgetActionNonce = widgetActionNonce.intValue,
+                        onConsumeWidgetAction = { widgetActionState.value = null }
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val action = intent?.getStringExtra("widget_action")
+        if (!action.isNullOrBlank()) {
+            widgetActionState.value = action
+            widgetActionNonce.intValue += 1
+            intent.removeExtra("widget_action")
         }
     }
 }
@@ -205,12 +239,18 @@ private fun parseJoinCode(raw: String): String? {
 private fun CloudToDoRoot(
     activity: ComponentActivity,
     prefs: ServerPrefs,
-    themeMode: String
+    themeMode: String,
+    widgetAction: String?,
+    widgetActionNonce: Int,
+    onConsumeWidgetAction: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val db = remember { LocalDatabase.get(context) }
-    val today = remember { LocalDate.now().toString() }
+
+    // Reactive today date refreshed on resume so midnight rollover never gets stale
+    var today by remember { mutableStateOf(LocalDate.now().toString()) }
 
     val savedServerUrl by prefs.serverUrl.collectAsState(initial = BuildConfig.DEFAULT_SERVER_URL)
     val tokenState by prefs.token.collectAsState(initial = TOKEN_LOADING)
@@ -223,6 +263,7 @@ private fun CloudToDoRoot(
     var destination by remember { mutableStateOf<SelectedDestination?>(null) }
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var openAddBarOnNextList by remember { mutableStateOf(false) }
     var authLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
@@ -233,6 +274,7 @@ private fun CloudToDoRoot(
     var shareListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var pendingTimedCreate by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var timelineUndo by remember { mutableStateOf<Triple<TaskEntity, String, String>?>(null) } // task, prevTime, newTime
     var qrMode by remember { mutableStateOf("server") } // "server" | "join"
 
     val listNameById = remember(lists) { lists.associate { it.id to it.name } }
@@ -299,26 +341,71 @@ private fun CloudToDoRoot(
         }
     }
 
-    fun syncFromCloud(activeToken: String, activeUrl: String) {
+    fun syncFromCloud(
+        activeToken: String,
+        activeUrl: String,
+        showIndicator: Boolean = true,
+        minIntervalMs: Long = 0L
+    ) {
         scope.launch {
-            isSyncing = true
+            if (showIndicator) isSyncing = true
             try {
-                val remoteLists = CloudToDoApi.fetchLists(activeUrl, activeToken)
-                val remoteTasks = CloudToDoApi.fetchTasks(activeUrl, activeToken, today)
-                db.listDao().clearAll()
-                db.listDao().upsertAll(remoteLists)
-                db.taskDao().clearAll()
-                db.taskDao().upsertAll(remoteTasks)
-                remoteTasks.forEach { scheduleLocalAlarm(it, notifyUser = false) }
-            } catch (_: Exception) {
-                // Keep offline Room cache intact
+                SyncManager.syncAll(
+                    context = context,
+                    serverUrl = activeUrl,
+                    token = activeToken,
+                    today = today,
+                    minIntervalMs = minIntervalMs
+                )
             } finally {
-                isSyncing = false
+                if (showIndicator) isSyncing = false
             }
         }
     }
 
-    // Request notification permission once after login on Android 13+
+    // Handle widget shortcut actions (+ quick add / settings)
+    LaunchedEffect(widgetAction, widgetActionNonce, tokenState) {
+        if (tokenState == TOKEN_LOADING || tokenState.isNullOrBlank()) return@LaunchedEffect
+        when (widgetAction) {
+            "quick_add_myday" -> {
+                showSettings = false
+                selectedTaskId = null
+                openAddBarOnNextList = true
+                destination = SelectedDestination.Smart("myday", "我的一天", "theme-aurora")
+                onConsumeWidgetAction()
+            }
+            "settings" -> {
+                showSettings = true
+                onConsumeWidgetAction()
+            }
+        }
+    }
+
+    // Auto-dismiss timeline reschedule Undo pill after 5s
+    LaunchedEffect(timelineUndo) {
+        if (timelineUndo != null) {
+            delay(5_000L)
+            timelineUndo = null
+        }
+    }
+
+    // 1) Auto-sync + midnight date check whenever app returns to foreground (ON_RESUME)
+    DisposableEffect(lifecycleOwner, tokenState, savedServerUrl) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val latestToday = LocalDate.now().toString()
+                if (latestToday != today) today = latestToday
+                val tk = tokenState
+                if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
+                    syncFromCloud(tk, savedServerUrl, showIndicator = false, minIntervalMs = 5_000L)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 2) Request notification permission once after login on Android 13+
     LaunchedEffect(tokenState) {
         if (tokenState != TOKEN_LOADING && !tokenState.isNullOrBlank()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !AlarmScheduler.hasNotificationPermission(context) && !promptedNotifOnce) {
@@ -328,10 +415,25 @@ private fun CloudToDoRoot(
         }
     }
 
+    // 3) Initial sync on login + 30s foreground periodic background sync
     LaunchedEffect(tokenState, savedServerUrl) {
         val tk = tokenState
         if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
-            syncFromCloud(tk, savedServerUrl)
+            syncFromCloud(tk, savedServerUrl, showIndicator = true, minIntervalMs = 0L)
+            while (isActive) {
+                delay(30_000L)
+                val latestToday = LocalDate.now().toString()
+                if (latestToday != today) today = latestToday
+                syncFromCloud(tk, savedServerUrl, showIndicator = false, minIntervalMs = 25_000L)
+            }
+        }
+    }
+
+    // 4) Silent auto-sync whenever switching lists, opening timeline, or returning Home (8s cooldown)
+    LaunchedEffect(destination, showSettings) {
+        val tk = tokenState
+        if (tk != TOKEN_LOADING && !tk.isNullOrBlank() && !showSettings) {
+            syncFromCloud(tk, savedServerUrl, showIndicator = false, minIntervalMs = 8_000L)
         }
     }
 
@@ -395,7 +497,10 @@ private fun CloudToDoRoot(
         when {
             showSettings -> showSettings = false
             selectedTaskId != null -> selectedTaskId = null
-            else -> destination = null
+            else -> {
+                openAddBarOnNextList = false
+                destination = null
+            }
         }
     }
 
@@ -449,29 +554,42 @@ private fun CloudToDoRoot(
 
     fun handleToggleComplete(task: TaskEntity) {
         val next = !task.isCompleted
-        val updated = task.copy(isCompleted = next)
+        val updated = task.copy(isCompleted = next, syncStatus = "PENDING_PUSH")
         scope.launch {
             db.taskDao().upsert(updated)
             scheduleLocalAlarm(updated, notifyUser = false)
+            MyDayWidget.refreshAll(context)
             runCatching { CloudToDoApi.toggleComplete(savedServerUrl, activeToken, task.id, next) }
                 .onSuccess { spawned ->
+                    db.taskDao().upsert(updated.copy(syncStatus = "SYNCED"))
                     if (spawned) {
                         toast("已完成重复任务，已自动生成下一期")
-                        syncFromCloud(activeToken, savedServerUrl)
+                        syncFromCloud(activeToken, savedServerUrl, showIndicator = false)
                     }
                 }
-                .onFailure { toast(it.message ?: "同步失败，已本地保存") }
+                .onFailure {
+                    SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", task.id, JSONObject().put("completed", next))
+                    toast("离线已保存，联网后将自动同步")
+                }
         }
     }
 
-    fun handleUpdateTask(updated: TaskEntity) {
+    fun handleUpdateTask(updated: TaskEntity, notifyReminder: Boolean? = null) {
         val prev = allTasks.find { it.id == updated.id }
-        val reminderChanged = (prev?.dueDate != updated.dueDate || prev?.dueTime != updated.dueTime) && !updated.dueTime.isNullOrBlank()
+        val shouldNotify = notifyReminder ?: ((prev?.dueDate != updated.dueDate || prev?.dueTime != updated.dueTime) && !updated.dueTime.isNullOrBlank())
+        val pendingTask = updated.copy(syncStatus = "PENDING_PUSH")
         scope.launch {
-            db.taskDao().upsert(updated)
-            scheduleLocalAlarm(updated, notifyUser = reminderChanged)
-            runCatching { CloudToDoApi.updateTask(savedServerUrl, activeToken, updated) }
-                .onFailure { toast(it.message ?: "保存失败") }
+            db.taskDao().upsert(pendingTask)
+            scheduleLocalAlarm(pendingTask, notifyUser = shouldNotify)
+            MyDayWidget.refreshAll(context)
+            runCatching { CloudToDoApi.updateTask(savedServerUrl, activeToken, pendingTask) }
+                .onSuccess {
+                    db.taskDao().upsert(pendingTask.copy(syncStatus = "SYNCED"))
+                }
+                .onFailure {
+                    SyncManager.enqueueOp(db, "UPDATE_TASK", pendingTask.id)
+                    toast("离线已保存，联网后将自动同步")
+                }
         }
     }
 
@@ -480,8 +598,12 @@ private fun CloudToDoRoot(
             db.taskDao().deleteById(task.id)
             AlarmScheduler.cancelReminder(context, task.id)
             if (selectedTaskId == task.id) selectedTaskId = null
+            MyDayWidget.refreshAll(context)
             runCatching { CloudToDoApi.deleteTask(savedServerUrl, activeToken, task.id) }
-                .onFailure { toast(it.message ?: "删除同步失败") }
+                .onFailure {
+                    SyncManager.enqueueOp(db, "DELETE_TASK", task.id)
+                    toast("离线已删除，联网后将自动同步")
+                }
         }
     }
 
@@ -528,15 +650,17 @@ private fun CloudToDoRoot(
                         },
                         onScanServerQr = ::launchServerQr,
                         onSyncNow = {
-                            syncFromCloud(activeToken, savedServerUrl)
+                            syncFromCloud(activeToken, savedServerUrl, showIndicator = true, minIntervalMs = 0L)
                             toast("正在同步云端数据...")
                         },
                         onRequestNotificationPermission = ::requestNotificationPermissionOrOpenSettings,
                         onLogout = {
                             scope.launch {
                                 prefs.saveSession(null)
+                                db.pendingOpDao().clearAll()
                                 db.listDao().clearAll()
                                 db.taskDao().clearAll()
+                                MyDayWidget.refreshAll(context)
                                 showSettings = false
                                 destination = null
                                 selectedTaskId = null
@@ -559,7 +683,7 @@ private fun CloudToDoRoot(
                         parentTitle = parentTitle,
                         allLists = lists,
                         onBack = { selectedTaskId = null },
-                        onUpdate = ::handleUpdateTask,
+                        onUpdate = { updated -> handleUpdateTask(updated) },
                         onToggleComplete = ::handleToggleComplete,
                         onDelete = ::handleDeleteTask,
                         onAddStep = { t, stepTitle ->
@@ -596,12 +720,22 @@ private fun CloudToDoRoot(
                     CalendarTimelineScreen(
                         tasks = allTasks,
                         listNameById = listNameById,
+                        undoLabel = timelineUndo?.let { "已调整至 ${it.third}" },
+                        onUndoReschedule = {
+                            timelineUndo?.let { (task, prevTime, _) ->
+                                timelineUndo = null
+                                handleUpdateTask(task.copy(dueTime = prevTime), notifyReminder = false)
+                                toast("已撤回至 $prevTime")
+                            }
+                        },
                         onBack = { destination = null },
                         onOpenTask = { selectedTaskId = it.id },
                         onToggleComplete = ::handleToggleComplete,
                         onAddTimedTask = { date, time -> pendingTimedCreate = date to time },
                         onRescheduleTask = { task, newTime ->
-                            handleUpdateTask(task.copy(dueTime = newTime))
+                            val prevTime = task.dueTime ?: "09:00"
+                            timelineUndo = Triple(task, prevTime, newTime)
+                            handleUpdateTask(task.copy(dueTime = newTime), notifyReminder = false)
                         }
                     )
                 }
@@ -640,10 +774,16 @@ private fun CloudToDoRoot(
                         isCustomList = isCustom,
                         isDefaultList = latestList?.isDefault == true,
                         isShared = latestList?.shareEnabled == true || (latestList?.memberCount ?: 1) > 1,
+                        isSyncing = isSyncing,
+                        initialAddBarOpen = openAddBarOnNextList,
                         tasks = filtered,
                         listNameById = listNameById,
                         showListNameOnCards = !isCustom,
-                        onBack = { destination = null },
+                        onBack = {
+                            openAddBarOnNextList = false
+                            destination = null
+                        },
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, showIndicator = true, minIntervalMs = 0L) },
                         onChangeTheme = { newTheme ->
                             if (latestList != null) {
                                 scope.launch {
@@ -670,6 +810,7 @@ private fun CloudToDoRoot(
                             }
                         },
                         onAddTask = { newTitle, dueDate, dueTime, recurrence ->
+                            openAddBarOnNextList = false
                             scope.launch {
                                 val defaultId = lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "default"
                                 val targetListId = latestList?.id ?: defaultId
@@ -687,8 +828,13 @@ private fun CloudToDoRoot(
                                 )
                                 db.taskDao().upsert(item)
                                 scheduleLocalAlarm(item, notifyUser = !dueTime.isNullOrBlank())
+                                MyDayWidget.refreshAll(context)
                                 runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
-                                    .onFailure { toast(it.message ?: "已本地保存，稍后重试同步") }
+                                    .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
+                                    .onFailure {
+                                        SyncManager.enqueueOp(db, "CREATE_TASK", item.id)
+                                        toast("离线已保存，联网后将自动同步")
+                                    }
                             }
                         },
                         onToggleComplete = ::handleToggleComplete,
@@ -700,17 +846,21 @@ private fun CloudToDoRoot(
 
                 else -> {
                     HomeScreen(
+                        today = today,
                         username = username,
                         serverUrl = savedServerUrl,
                         lists = lists,
                         tasks = allTasks,
                         isSyncing = isSyncing,
-                        onRefresh = { syncFromCloud(activeToken, savedServerUrl) },
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, showIndicator = true, minIntervalMs = 0L) },
                         onOpenSettings = {
                             serverInput = savedServerUrl
                             showSettings = true
                         },
-                        onOpenDestination = { destination = it },
+                        onOpenDestination = {
+                            openAddBarOnNextList = false
+                            destination = it
+                        },
                         onOpenTask = { selectedTaskId = it.id },
                         onToggleComplete = ::handleToggleComplete,
                         onToggleImportant = { task -> handleUpdateTask(task.copy(isImportant = !task.isImportant)) },
@@ -731,7 +881,7 @@ private fun CloudToDoRoot(
             token = activeToken,
             currentUserId = userId,
             onDismiss = { shareListTarget = null },
-            onUpdated = { syncFromCloud(activeToken, savedServerUrl) },
+            onUpdated = { syncFromCloud(activeToken, savedServerUrl, showIndicator = false) },
             onLeftList = { destination = null },
             onToast = ::toast
         )
@@ -793,12 +943,16 @@ private fun CloudToDoRoot(
                             dueDate = date,
                             dueTime = time,
                             myDayDate = if (date == today) today else null,
-                            creatorUsername = username
+                            creatorUsername = username,
+                            syncStatus = "PENDING_PUSH"
                         )
                         scope.launch {
                             db.taskDao().upsert(item)
                             scheduleLocalAlarm(item, notifyUser = true)
+                            MyDayWidget.refreshAll(context)
                             runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
+                                .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
+                                .onFailure { SyncManager.enqueueOp(db, "CREATE_TASK", item.id) }
                         }
                         pendingTimedCreate = null
                     }

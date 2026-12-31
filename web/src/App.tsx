@@ -211,16 +211,24 @@ export default function App() {
     }
   }, [user]);
 
-  // Periodic background sync (30s)
+  // Periodic background sync (30s) + instant sync when returning to browser tab
   useEffect(() => {
     if (!user) return;
-    const timer = window.setInterval(() => {
+    const syncNow = () => {
       fetchCountsAndLists().catch(() => {});
       if (search.trim() || mode.type === 'smart' || mode.type === 'list') {
         fetchTasks().catch(() => {});
       }
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(syncNow, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [user, mode, search, fetchCountsAndLists, fetchTasks]);
 
   const activeList = useMemo(

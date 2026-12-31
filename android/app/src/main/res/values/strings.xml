@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CloudToDo</string>
+    <string name="widget_my_day_label">CloudToDo 待办列表</string>
+    <string name="widget_my_day_description">在桌面查看、勾选和星标「我的一天」或待办任务</string>
+</resources>

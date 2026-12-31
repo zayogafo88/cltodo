@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -79,6 +80,44 @@ private sealed interface TimelineDragMode {
     data class MoveTask(val task: TaskEntity) : TimelineDragMode
 }
 
+private data class OverlapSlot(val col: Int, val total: Int)
+
+private fun parseStartMinutes(dueTime: String?): Int {
+    val h = dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
+    val m = dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
+    return h * 60 + m
+}
+
+private fun computeOverlapColumns(tasks: List<TaskEntity>): Map<String, OverlapSlot> {
+    val sorted = tasks.sortedBy { parseStartMinutes(it.dueTime) }
+    val result = mutableMapOf<String, OverlapSlot>()
+    data class Entry(val task: TaskEntity, val start: Int, val end: Int, val col: Int)
+
+    val cluster = mutableListOf<Entry>()
+    var clusterEnd = -1
+
+    fun flush() {
+        if (cluster.isEmpty()) return
+        val maxCol = (cluster.maxOfOrNull { it.col } ?: 0) + 1
+        for (e in cluster) result[e.task.id] = OverlapSlot(e.col, maxCol)
+        cluster.clear()
+        clusterEnd = -1
+    }
+
+    for (t in sorted) {
+        val start = parseStartMinutes(t.dueTime)
+        val end = start + t.durationMinutes.coerceAtLeast(35)
+        if (cluster.isNotEmpty() && start >= clusterEnd) flush()
+        val used = cluster.filter { it.end > start }.map { it.col }.toSet()
+        var col = 0
+        while (col in used) col++
+        cluster.add(Entry(t, start, end, col))
+        clusterEnd = maxOf(clusterEnd, end)
+    }
+    flush()
+    return result
+}
+
 private fun formatMinutesHHmm(totalMins: Int): String {
     val clamped = totalMins.coerceIn(0, 23 * 60 + 55)
     return String.format(Locale.US, "%02d:%02d", clamped / 60, clamped % 60)
@@ -88,6 +127,8 @@ private fun formatMinutesHHmm(totalMins: Int): String {
 fun CalendarTimelineScreen(
     tasks: List<TaskEntity>,
     listNameById: Map<String, String>,
+    undoLabel: String? = null,
+    onUndoReschedule: () -> Unit = {},
     onBack: () -> Unit,
     onOpenTask: (TaskEntity) -> Unit,
     onToggleComplete: (TaskEntity) -> Unit,
@@ -106,6 +147,7 @@ fun CalendarTimelineScreen(
     val dayTasks = remember(tasks, selectedKey) { tasks.filter { it.dueDate == selectedKey } }
     val allDayTasks = remember(dayTasks) { dayTasks.filter { it.dueTime.isNullOrBlank() } }
     val timedTasks = remember(dayTasks) { dayTasks.filter { !it.dueTime.isNullOrBlank() } }
+    val overlapCols = remember(timedTasks) { computeOverlapColumns(timedTasks) }
 
     val weekStart = selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
     val weekDays = (0L..6L).map { weekStart.plusDays(it) }
@@ -443,68 +485,77 @@ fun CalendarTimelineScreen(
                             }
                         }
 
-                        // Timed task blocks
-                        timedTasks.forEach { task ->
-                            val isMovingThis = (dragMode as? TimelineDragMode.MoveTask)?.task?.id == task.id
-                            val h = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
-                            val m = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
-                            val startMins = if (isMovingThis) snappedTargetMinutes else (h * 60 + m)
-                            val displayTime = if (isMovingThis) formatMinutesHHmm(snappedTargetMinutes) else (task.dueTime ?: "")
-                            val topDp = ((startMins / 60f) * HOUR_HEIGHT_DP).dp
-                            val heightDp = ((task.durationMinutes.coerceAtLeast(35) / 60f) * HOUR_HEIGHT_DP).dp
-                            val accent = if (task.isCompleted) AppColors.TextMuted else if (task.isImportant) AppColors.AccentRose else AppColors.AccentBlue
+                        // Timed task blocks (with Google Calendar style side-by-side overlap columns!)
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 60.dp, end = 12.dp)
+                        ) {
+                            val totalWidthDp = maxWidth
+                            timedTasks.forEach { task ->
+                                val isMovingThis = (dragMode as? TimelineDragMode.MoveTask)?.task?.id == task.id
+                                val startMins = if (isMovingThis) snappedTargetMinutes else parseStartMinutes(task.dueTime)
+                                val displayTime = if (isMovingThis) formatMinutesHHmm(snappedTargetMinutes) else (task.dueTime ?: "")
+                                val topDp = ((startMins / 60f) * HOUR_HEIGHT_DP).dp
+                                val heightDp = ((task.durationMinutes.coerceAtLeast(35) / 60f) * HOUR_HEIGHT_DP).dp
+                                val accent = if (task.isCompleted) AppColors.TextMuted else if (task.isImportant) AppColors.AccentRose else AppColors.AccentBlue
+                                val slot = overlapCols[task.id] ?: OverlapSlot(0, 1)
+                                val colWidth = if (isMovingThis) totalWidthDp else (totalWidthDp / slot.total) - 3.dp
+                                val xOffset = if (isMovingThis) 0.dp else (totalWidthDp / slot.total) * slot.col
 
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isMovingThis) accent.copy(alpha = 0.22f) else AppColors.Surface,
-                                shadowElevation = if (isMovingThis) 10.dp else if (AppColors.IsDark) 0.dp else 1.dp,
-                                modifier = Modifier
-                                    .padding(start = 60.dp, end = 12.dp)
-                                    .fillMaxWidth()
-                                    .height(heightDp)
-                                    .offset(y = topDp)
-                                    .then(
-                                        if (isMovingThis) Modifier.border(1.5.dp, accent, RoundedCornerShape(8.dp))
-                                        else Modifier
-                                    )
-                                    .alpha(if (dragMode != null && !isMovingThis) 0.55f else 1f)
-                                    .clickable(enabled = dragMode == null) { onOpenTask(task) }
-                            ) {
-                                Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(modifier = Modifier.width(4.dp).fillMaxHeight().background(accent))
-                                    Spacer(Modifier.size(10.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(19.dp)
-                                            .clip(CircleShape)
-                                            .background(if (task.isCompleted) accent else Color.Transparent)
-                                            .border(1.5.dp, accent, CircleShape)
-                                            .clickable(enabled = dragMode == null) { onToggleComplete(task) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (task.isCompleted) Icon(Icons.Default.Check, null, tint = AppColors.OnAccent, modifier = Modifier.size(12.dp))
-                                    }
-                                    Spacer(Modifier.size(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = task.title,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isMovingThis) accent.copy(alpha = 0.22f) else AppColors.Surface,
+                                    shadowElevation = if (isMovingThis) 10.dp else if (AppColors.IsDark) 0.dp else 1.dp,
+                                    modifier = Modifier
+                                        .width(colWidth.coerceAtLeast(72.dp))
+                                        .height(heightDp)
+                                        .offset(x = xOffset, y = topDp)
+                                        .then(
+                                            if (isMovingThis) Modifier.border(1.5.dp, accent, RoundedCornerShape(8.dp))
+                                            else Modifier
                                         )
-                                        listNameById[task.listId]?.let { Text(it, fontSize = 11.sp, color = AppColors.TextSecondary, maxLines = 1) }
+                                        .alpha(if (dragMode != null && !isMovingThis) 0.55f else 1f)
+                                        .clickable(enabled = dragMode == null) { onOpenTask(task) }
+                                ) {
+                                    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.width(4.dp).fillMaxHeight().background(accent))
+                                        Spacer(Modifier.size(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(if (task.isCompleted) accent else Color.Transparent)
+                                                .border(1.5.dp, accent, CircleShape)
+                                                .clickable(enabled = dragMode == null) { onToggleComplete(task) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (task.isCompleted) Icon(Icons.Default.Check, null, tint = AppColors.OnAccent, modifier = Modifier.size(11.dp))
+                                        }
+                                        Spacer(Modifier.size(7.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = task.title,
+                                                fontSize = if (slot.total > 1) 12.sp else 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                            )
+                                            if (slot.total == 1) {
+                                                listNameById[task.listId]?.let { Text(it, fontSize = 11.sp, color = AppColors.TextSecondary, maxLines = 1) }
+                                            }
+                                        }
+                                        Text(
+                                            text = displayTime,
+                                            fontSize = if (slot.total > 1) 10.sp else 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = accent,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
                                     }
-                                    Text(
-                                        text = displayTime,
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = accent,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(end = 10.dp)
-                                    )
                                 }
                             }
                         }
@@ -591,6 +642,28 @@ fun CalendarTimelineScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
+                    }
+                }
+
+                // Floating Undo pill after drag-rescheduling a task
+                if (dragMode == null && !undoLabel.isNullOrBlank()) {
+                    Surface(
+                        color = AppColors.Dialog,
+                        shape = RoundedCornerShape(999.dp),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 16.dp, bottom = 24.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
+                        ) {
+                            Text(undoLabel, color = AppColors.TextPrimary, fontSize = 13.sp)
+                            TextButton(onClick = onUndoReschedule) {
+                                Text("撤回", color = AppColors.AccentBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
                     }
                 }
             }

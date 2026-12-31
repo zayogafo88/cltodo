@@ -20,6 +20,7 @@ class ServerPrefs(private val context: Context) {
     private val keySyncCursor = longPreferencesKey("sync_cursor")
     private val keyFontScale = floatPreferencesKey("font_scale")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
+    private val keyWidgetScope = stringPreferencesKey("widget_scope")
 
     val serverUrl: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[keyServerUrl]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
@@ -32,6 +33,8 @@ class ServerPrefs(private val context: Context) {
     val fontScale: Flow<Float> = context.dataStore.data.map { prefs -> prefs[keyFontScale] ?: 1.05f }
     /** "system" | "light" | "dark" */
     val themeMode: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyThemeMode] ?: "system" }
+    /** "myday" | "all" */
+    val widgetScope: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyWidgetScope] ?: "myday" }
 
     suspend fun saveServerUrl(url: String) {
         val normalized = url.trim().trimEnd('/')
@@ -63,5 +66,15 @@ class ServerPrefs(private val context: Context) {
     suspend fun saveThemeMode(mode: String) {
         val safe = if (mode in setOf("system", "light", "dark")) mode else "system"
         context.dataStore.edit { it[keyThemeMode] = safe }
+    }
+
+    suspend fun toggleWidgetScope(): String {
+        var next = "all"
+        context.dataStore.edit { prefs ->
+            val current = prefs[keyWidgetScope] ?: "myday"
+            next = if (current == "myday") "all" else "myday"
+            prefs[keyWidgetScope] = next
+        }
+        return next
     }
 }

@@ -89,6 +89,19 @@ data class TaskEntity(
     }
 }
 
+/**
+ * Offline mutation queue so edits made without network are replayed BEFORE cloud pull,
+ * guaranteeing cloud sync never overwrites unsynced local work.
+ */
+@Entity(tableName = "pending_ops")
+data class PendingOpEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val opType: String, // "CREATE_TASK" | "UPDATE_TASK" | "TOGGLE_COMPLETE" | "DELETE_TASK"
+    val entityId: String,
+    val payloadJson: String = "{}",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface ListDao {
     @Query("SELECT * FROM lists ORDER BY isDefault DESC, name ASC")
@@ -112,8 +125,14 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC")
     fun observeAll(): Flow<List<TaskEntity>>
 
-    @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC LIMIT 5")
+    @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): TaskEntity?
+
+    @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC, updatedAt DESC LIMIT 12")
     suspend fun getMyDaySnapshot(today: String): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 ORDER BY isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC LIMIT 12")
+    suspend fun getAllPendingSnapshot(): List<TaskEntity>
 
     @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND dueDate IS NOT NULL AND dueTime IS NOT NULL")
     suspend fun getPendingTimedTasks(): List<TaskEntity>
@@ -131,10 +150,33 @@ interface TaskDao {
     suspend fun clearAll()
 }
 
-@Database(entities = [ListEntity::class, TaskEntity::class], version = 3, exportSchema = false)
+@Dao
+interface PendingOpDao {
+    @Query("SELECT * FROM pending_ops ORDER BY id ASC")
+    suspend fun getAll(): List<PendingOpEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(op: PendingOpEntity)
+
+    @Query("DELETE FROM pending_ops WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM pending_ops WHERE entityId = :entityId")
+    suspend fun deleteForEntity(entityId: String)
+
+    @Query("DELETE FROM pending_ops")
+    suspend fun clearAll()
+}
+
+@Database(
+    entities = [ListEntity::class, TaskEntity::class, PendingOpEntity::class],
+    version = 4,
+    exportSchema = false
+)
 abstract class LocalDatabase : RoomDatabase() {
     abstract fun listDao(): ListDao
     abstract fun taskDao(): TaskDao
+    abstract fun pendingOpDao(): PendingOpDao
 
     companion object {
         @Volatile private var instance: LocalDatabase? = null

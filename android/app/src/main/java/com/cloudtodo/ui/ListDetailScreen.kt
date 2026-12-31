@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,10 +93,13 @@ fun ListDetailScreen(
     isCustomList: Boolean,
     isDefaultList: Boolean,
     isShared: Boolean,
+    isSyncing: Boolean,
+    initialAddBarOpen: Boolean = false,
     tasks: List<TaskEntity>,
     listNameById: Map<String, String>,
     showListNameOnCards: Boolean,
     onBack: () -> Unit,
+    onRefresh: () -> Unit,
     onChangeTheme: (String) -> Unit,
     onOpenShare: () -> Unit,
     onRenameList: () -> Unit,
@@ -119,7 +123,7 @@ fun ListDetailScreen(
     var showMenu by remember { mutableStateOf(false) }
 
     // Inline Microsoft To Do keyboard-hugging Quick Add bar
-    var addBarOpen by remember { mutableStateOf(false) }
+    var addBarOpen by remember(initialAddBarOpen) { mutableStateOf(initialAddBarOpen) }
     var newTitle by remember { mutableStateOf("") }
     var newDueDate by remember { mutableStateOf<String?>(null) }
     var newDueTime by remember { mutableStateOf<String?>(null) }
@@ -254,83 +258,89 @@ fun ListDetailScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Compact task rows (both pending & completed support swipe-to-delete / swipe-to-toggle)
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+            // Compact task rows (pull-to-refresh + swipe-to-delete on both pending & completed)
+            PullToRefreshBox(
+                isRefreshing = isSyncing,
+                onRefresh = onRefresh,
+                modifier = Modifier.weight(1f)
             ) {
-                items(pending, key = { it.id }) { task ->
-                    SwipeableTaskItem(
-                        task = task,
-                        accent = accent,
-                        listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
-                        onToggleComplete = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleComplete(task)
-                        },
-                        onToggleImportant = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleImportant(task)
-                        },
-                        onClick = { onOpenTaskDetail(task) },
-                        onSwipeComplete = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleComplete(task)
-                        },
-                        onSwipeDelete = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDeleteTask(task)
-                        }
-                    )
-                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    items(pending, key = { it.id }) { task ->
+                        SwipeableTaskItem(
+                            task = task,
+                            accent = accent,
+                            listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                            onToggleComplete = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleComplete(task)
+                            },
+                            onToggleImportant = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleImportant(task)
+                            },
+                            onClick = { onOpenTaskDetail(task) },
+                            onSwipeComplete = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleComplete(task)
+                            },
+                            onSwipeDelete = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDeleteTask(task)
+                            }
+                        )
+                    }
 
-                if (done.isNotEmpty()) {
-                    item {
-                        Surface(
-                            color = AppColors.Surface,
-                            shape = RoundedCornerShape(8.dp),
-                            shadowElevation = if (AppColors.IsDark) 0.dp else 1.dp,
-                            onClick = { showCompleted = !showCompleted },
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
-                        ) {
-                            Text(
-                                text = "${if (showCompleted) "⌄" else "›"}  已完成  ${done.size}",
-                                color = AppColors.TextSecondary,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                    if (done.isNotEmpty()) {
+                        item {
+                            Surface(
+                                color = AppColors.Surface,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = if (AppColors.IsDark) 0.dp else 1.dp,
+                                onClick = { showCompleted = !showCompleted },
+                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${if (showCompleted) "⌄" else "›"}  已完成  ${done.size}",
+                                    color = AppColors.TextSecondary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        if (showCompleted) {
+                            items(done, key = { it.id }) { task ->
+                                SwipeableTaskItem(
+                                    task = task,
+                                    accent = accent,
+                                    listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                                    onToggleComplete = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleComplete(task)
+                                    },
+                                    onToggleImportant = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleImportant(task)
+                                    },
+                                    onClick = { onOpenTaskDetail(task) },
+                                    onSwipeComplete = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleComplete(task)
+                                    },
+                                    onSwipeDelete = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onDeleteTask(task)
+                                    }
+                                )
+                            }
                         }
                     }
-                    if (showCompleted) {
-                        items(done, key = { it.id }) { task ->
-                            SwipeableTaskItem(
-                                task = task,
-                                accent = accent,
-                                listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
-                                onToggleComplete = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleComplete(task)
-                                },
-                                onToggleImportant = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleImportant(task)
-                                },
-                                onClick = { onOpenTaskDetail(task) },
-                                onSwipeComplete = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onToggleComplete(task)
-                                },
-                                onSwipeDelete = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onDeleteTask(task)
-                                }
-                            )
-                        }
-                    }
+                    item { Spacer(Modifier.height(76.dp)) }
                 }
-                item { Spacer(Modifier.height(76.dp)) }
             }
 
             // Keyboard-hugging inline Quick Add bar
