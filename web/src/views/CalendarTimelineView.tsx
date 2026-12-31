@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Star, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Star, X } from 'lucide-react';
 import { apiFetch } from '../api/client.ts';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
 
@@ -13,6 +13,9 @@ type Props = {
 const START_HOUR = 0;
 const END_HOUR = 24;
 const HOUR_HEIGHT = 64; // px per hour
+const TOUCH_LONG_PRESS_MS = 260;
+const EDGE_ZONE_PX = 68;
+const MAX_EDGE_SCROLL_STEP = 11;
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -69,6 +72,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const [viewYear, setViewYear] = useState(() => Number(todayStr.slice(0, 4)));
   const [viewMonth, setViewMonth] = useState(() => Number(todayStr.slice(5, 7)) - 1);
   const [snapMinutes, setSnapMinutes] = useState<10 | 15 | 30>(15);
+  const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false);
 
   const [badges, setBadges] = useState<Record<string, number>>({});
   const [dayTasks, setDayTasks] = useState<TaskItem[]>([]);
@@ -76,14 +80,25 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     defaultListId || lists.find((l) => l.is_default)?.id || lists[0]?.id || ''
   );
 
-  // Scroll lock + drag guide
+  // Scroll lock, edge auto-scroll & drag guide
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const [scrollLocked, setScrollLocked] = useState(false);
   const [guideTop, setGuideTop] = useState<number | null>(null);
   const [guideTime, setGuideTime] = useState('');
+  const [dragBanner, setDragBanner] = useState<string | null>(null);
   const [dragPreview, setDragPreview] = useState<{ id: string; top: number; time: string } | null>(null);
   const [lastUndo, setLastUndo] = useState<{ taskId: string; title: string; prevTime: string } | null>(null);
+
+  // Active drag state ref for 60fps edge auto-scroll RAF loop & touchmove prevention
+  const activeDragRef = useRef<{
+    kind: 'create' | 'move';
+    taskId?: string;
+    clientY: number;
+    snappedMin: number;
+  } | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   // Create / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -126,6 +141,20 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     if (scrollRef.current) {
       scrollRef.current.scrollTop = Math.max(0, 7.5 * HOUR_HEIGHT);
     }
+  }, []);
+
+  // Block native touch scrolling while a long-press drag is actively locked
+  useEffect(() => {
+    const preventTouchScroll = (ev: TouchEvent) => {
+      if (activeDragRef.current) {
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    return () => {
+      window.removeEventListener('touchmove', preventTouchScroll);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
   }, []);
 
   const calendarCells = useMemo(() => {
@@ -314,12 +343,73 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     const rect = inner.getBoundingClientRect();
     const y = Math.max(0, Math.min(24 * HOUR_HEIGHT - 1, clientY - rect.top));
     const rawMin = (y / HOUR_HEIGHT) * 60;
-    return Math.max(0, Math.min(23 * 60 + 50, Math.round(rawMin / snapMinutes) * snapMinutes));
+    const maxMin = 23 * 60 + Math.min(50, 60 - snapMinutes);
+    return Math.max(0, Math.min(maxMin, Math.round(rawMin / snapMinutes) * snapMinutes));
   }
 
-  // Hover over blank timeline shows live snapped guide line + time bubble
+  function syncActiveDragVisual(clientY: number) {
+    const active = activeDragRef.current;
+    if (!active) return;
+    const snappedMin = calcSnappedFromClientY(clientY);
+    active.snappedMin = snappedMin;
+    const snappedTop = (snappedMin / 60) * HOUR_HEIGHT;
+    const formatted = minsToHHmm(snappedMin);
+    setGuideTop(snappedTop);
+    setGuideTime(formatted);
+    if (active.kind === 'move' && active.taskId) {
+      setDragPreview({ id: active.taskId, top: snappedTop, time: formatted });
+      setDragBanner(`松开调整至 ${formatted}`);
+    } else {
+      setDragBanner(`松开在 ${formatted} 新建任务`);
+    }
+  }
+
+  function startEdgeAutoScrollLoop() {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    const tick = () => {
+      const active = activeDragRef.current;
+      const scroller = scrollRef.current;
+      if (!active || !scroller) {
+        rafRef.current = null;
+        return;
+      }
+      const rect = scroller.getBoundingClientRect();
+      const relY = active.clientY - rect.top;
+      let delta = 0;
+      if (relY < EDGE_ZONE_PX) {
+        const ratio = Math.min(1, Math.max(0, (EDGE_ZONE_PX - relY) / EDGE_ZONE_PX));
+        delta = -(MAX_EDGE_SCROLL_STEP * (0.3 + 0.7 * ratio));
+      } else if (relY > rect.height - EDGE_ZONE_PX) {
+        const ratio = Math.min(1, Math.max(0, (relY - (rect.height - EDGE_ZONE_PX)) / EDGE_ZONE_PX));
+        delta = MAX_EDGE_SCROLL_STEP * (0.3 + 0.7 * ratio);
+      }
+      if (delta !== 0) {
+        const before = scroller.scrollTop;
+        scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, before + delta));
+        if (scroller.scrollTop !== before) {
+          syncActiveDragVisual(active.clientY);
+        }
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }
+
+  function stopActiveDrag() {
+    activeDragRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    setScrollLocked(false);
+    setDragPreview(null);
+    setGuideTop(null);
+    setDragBanner(null);
+  }
+
+  // Desktop hover over blank timeline shows live snapped guide line + time bubble
   function handleBlankPointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (dragPreview || modalOpen) return;
+    if (activeDragRef.current || modalOpen) return;
     if (e.pointerType !== 'mouse') return;
     const snappedMin = calcSnappedFromClientY(e.clientY);
     setGuideTop((snappedMin / 60) * HOUR_HEIGHT);
@@ -327,61 +417,153 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   }
 
   function handleBlankPointerLeave() {
-    if (dragPreview) return;
+    if (activeDragRef.current) return;
     setGuideTop(null);
   }
 
-  // Single click anywhere on blank timeline creates a task at that snapped time
+  // Mobile touch: long-press blank timeline -> guide line + edge auto-scroll -> release opens create modal
+  function handleBlankPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' || modalOpen) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let activated = false;
+
+    const timer = window.setTimeout(() => {
+      activated = true;
+      suppressNextClickRef.current = true;
+      navigator.vibrate?.(18);
+      setScrollLocked(true);
+      activeDragRef.current = {
+        kind: 'create',
+        clientY: startY,
+        snappedMin: calcSnappedFromClientY(startY),
+      };
+      syncActiveDragVisual(startY);
+      startEdgeAutoScrollLoop();
+    }, TOUCH_LONG_PRESS_MS);
+
+    const onMove = (me: PointerEvent) => {
+      if (!activated) {
+        if (Math.hypot(me.clientX - startX, me.clientY - startY) > 8) {
+          // User is scrolling normally -> cancel long-press cleanly
+          window.clearTimeout(timer);
+          cleanup();
+        }
+        return;
+      }
+      me.preventDefault();
+      if (activeDragRef.current) {
+        activeDragRef.current.clientY = me.clientY;
+        syncActiveDragVisual(me.clientY);
+      }
+    };
+
+    const onEnd = () => {
+      window.clearTimeout(timer);
+      cleanup();
+      if (activated && activeDragRef.current) {
+        const finalTime = minsToHHmm(activeDragRef.current.snappedMin);
+        stopActiveDrag();
+        openCreateModal(finalTime);
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 300);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  }
+
+  // Desktop single click anywhere on blank timeline creates a task at that snapped time
   function handleBlankClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (dragPreview) return;
+    if (suppressNextClickRef.current || activeDragRef.current) return;
+    // Ignore touch taps on blank space so accidental scroll taps don't pop up the modal (mobile uses long-press or + button)
+    if (window.matchMedia('(pointer: coarse)').matches) return;
     const snappedMin = calcSnappedFromClientY(e.clientY);
     setGuideTop(null);
     openCreateModal(minsToHHmm(snappedMin));
   }
 
-  // Task block: immediate press-and-drag (no long-press wait); click without move -> edit modal
+  // Task block:
+  // - Desktop mouse: immediate press-and-drag (no wait) with edge auto-scroll; click -> edit modal
+  // - Mobile touch: short tap -> edit modal; swipe -> native scroll; long-press (~260ms) -> drag with edge auto-scroll!
   function handleTaskPointerDown(e: React.PointerEvent<HTMLDivElement>, task: TaskItem) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
+
+    const isTouch = e.pointerType !== 'mouse';
+    const startX = e.clientX;
     const startY = e.clientY;
     const prevTime = task.due_time || '09:00';
     const origMin = hhmmToMins(prevTime);
-    const origTop = (origMin / 60) * HOUR_HEIGHT;
 
     let dragging = false;
-    let newMin = origMin;
+    let movedBeforeLongPress = false;
+    let longPressTimer: number | null = null;
+
+    const beginDrag = (clientY: number) => {
+      dragging = true;
+      suppressNextClickRef.current = true;
+      if (isTouch) navigator.vibrate?.(18);
+      setScrollLocked(true);
+      activeDragRef.current = {
+        kind: 'move',
+        taskId: task.id,
+        clientY,
+        snappedMin: origMin,
+      };
+      const origTop = (origMin / 60) * HOUR_HEIGHT;
+      setDragPreview({ id: task.id, top: origTop, time: prevTime });
+      setGuideTop(origTop);
+      setGuideTime(prevTime);
+      setDragBanner(`松开调整至 ${prevTime}`);
+      startEdgeAutoScrollLoop();
+    };
+
+    if (isTouch) {
+      longPressTimer = window.setTimeout(() => {
+        if (!movedBeforeLongPress) beginDrag(startY);
+      }, TOUCH_LONG_PRESS_MS);
+    }
 
     const onMove = (me: PointerEvent) => {
-      const dy = me.clientY - startY;
-      if (!dragging && Math.abs(dy) > 5) {
-        dragging = true;
-        setScrollLocked(true);
-        setDragPreview({ id: task.id, top: origTop, time: prevTime });
-        setGuideTop(origTop);
-        setGuideTime(prevTime);
+      const dist = Math.hypot(me.clientX - startX, me.clientY - startY);
+      if (!dragging) {
+        if (isTouch) {
+          if (dist > 8) {
+            movedBeforeLongPress = true;
+            if (longPressTimer !== null) window.clearTimeout(longPressTimer);
+            cleanup(); // Let native browser scroll take over smoothly!
+          }
+          return;
+        } else if (Math.abs(me.clientY - startY) > 5) {
+          beginDrag(me.clientY);
+        }
       }
-      if (dragging) {
+      if (dragging && activeDragRef.current) {
         me.preventDefault();
-        const rawTop = Math.max(0, Math.min(23.5 * HOUR_HEIGHT, origTop + dy));
-        newMin = Math.max(
-          0,
-          Math.min(23 * 60 + 45, Math.round(((rawTop / HOUR_HEIGHT) * 60) / snapMinutes) * snapMinutes)
-        );
-        const snappedTop = (newMin / 60) * HOUR_HEIGHT;
-        const formatted = minsToHHmm(newMin);
-        setDragPreview({ id: task.id, top: snappedTop, time: formatted });
-        setGuideTop(snappedTop);
-        setGuideTime(formatted);
+        activeDragRef.current.clientY = me.clientY;
+        syncActiveDragVisual(me.clientY);
       }
     };
 
-    const onUp = async () => {
+    const onUp = async (ue: PointerEvent) => {
+      if (longPressTimer !== null) window.clearTimeout(longPressTimer);
       cleanup();
-      if (dragging) {
-        setScrollLocked(false);
-        setDragPreview(null);
-        setGuideTop(null);
-        const nextTime = minsToHHmm(newMin);
+      if (dragging && activeDragRef.current) {
+        const nextTime = minsToHHmm(activeDragRef.current.snappedMin);
+        stopActiveDrag();
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 250);
         if (nextTime !== prevTime) {
           setDayTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, due_time: nextTime } : t)));
           await apiFetch(`/api/v1/tasks/${task.id}`, {
@@ -394,7 +576,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
           });
           onChanged();
         }
-      } else {
+      } else if (!movedBeforeLongPress && ue.type === 'pointerup') {
         openEditModal(task);
       }
     };
@@ -416,6 +598,14 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setViewMonth(next.getMonth());
   }
 
+  function shiftSelectedDay(delta: number) {
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    const next = new Date(y, (m || 1) - 1, (d || 1) + delta);
+    setSelectedDate(formatDateKey(next.getFullYear(), next.getMonth(), next.getDate()));
+    setViewYear(next.getFullYear());
+    setViewMonth(next.getMonth());
+  }
+
   function jumpToday() {
     setSelectedDate(todayStr);
     setViewYear(Number(todayStr.slice(0, 4)));
@@ -424,9 +614,51 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   }
 
   return (
-    <div className="h-full overflow-hidden grid grid-cols-1 lg:grid-cols-[320px_1fr] bg-white">
-      {/* Left Month Calendar */}
-      <div className="bg-slate-50 border-b lg:border-b-0 lg:border-r border-slate-200 p-4 flex flex-col justify-between overflow-y-auto shrink-0">
+    <div className="flex-1 min-h-0 h-full overflow-hidden flex flex-col lg:grid lg:grid-cols-[320px_1fr] bg-white">
+      {/* Mobile Compact Date Bar (toggles collapsible Month Calendar so timeline has full height on phones) */}
+      <div className="lg:hidden shrink-0 px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => shiftSelectedDay(-1)} className="p-1.5 rounded-lg hover:bg-slate-200">
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileCalendarOpen((v) => !v)}
+            className="px-2 py-1 rounded-lg hover:bg-slate-200/70 flex items-center gap-1 text-xs font-bold text-slate-800"
+          >
+            <CalendarDays className="w-3.5 h-3.5 text-indigo-600" />
+            <span>{selectedDate}</span>
+            {mobileCalendarOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+          <button type="button" onClick={() => shiftSelectedDay(1)} className="p-1.5 rounded-lg hover:bg-slate-200">
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={jumpToday}
+            className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold"
+          >
+            今天
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateModal(`${pad2(now.getHours())}:00`)}
+            className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700"
+            title="新建日程"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Left Month Calendar (Always visible on desktop lg+, collapsible on mobile) */}
+      <div
+        className={`${
+          mobileCalendarOpen ? 'block' : 'hidden'
+        } lg:flex bg-slate-50 border-b lg:border-b-0 lg:border-r border-slate-200 p-3.5 lg:p-4 flex-col justify-between overflow-y-auto shrink-0 max-h-[48vh] lg:max-h-none`}
+      >
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
@@ -458,7 +690,10 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
               return (
                 <button
                   key={cell.dateStr}
-                  onClick={() => setSelectedDate(cell.dateStr)}
+                  onClick={() => {
+                    setSelectedDate(cell.dateStr);
+                    setMobileCalendarOpen(false);
+                  }}
                   className={`relative h-9 rounded-xl text-xs font-semibold transition flex items-center justify-center ${
                     isSelected
                       ? 'bg-indigo-600 text-white shadow-sm'
@@ -482,40 +717,43 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
             })}
           </div>
 
-          <div className="rounded-2xl bg-indigo-50 border border-indigo-100 p-3 text-xs text-indigo-900 space-y-1">
+          <div className="hidden lg:block rounded-2xl bg-indigo-50 border border-indigo-100 p-3 text-xs text-indigo-900 space-y-1">
             <div className="font-bold">时间轴操作提示</div>
-            <p>• 鼠标移到时间轴即显示刻度线，<strong>单击即可新建任务</strong></p>
-            <p>• <strong>按住任务卡直接上下拖动</strong>调整时间（无需长按），松开后可一键<strong>撤回</strong></p>
-            <p>• 单击任务卡片可编辑标题、清单、时长或删除</p>
+            <p>• 桌面端：移动即显刻度线，<strong>单击新建</strong>，<strong>按住任务卡直接拖动</strong></p>
+            <p>• 手机端：正常滑动滚动，<strong>长按空白处或任务卡</strong>拖动定位（靠近上下边缘自动滚动），松开即生效</p>
+            <p>• 单击任务卡片可编辑标题、子任务、备注或删除</p>
           </div>
         </div>
       </div>
 
       {/* Right Single-Scroll Timeline */}
-      <div className="flex flex-col h-full overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold text-slate-900">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+        <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="hidden lg:block text-base font-bold text-slate-900">
               {selectedDate} {isTodaySelected && <span className="text-xs text-indigo-600">（今天）</span>}
             </h3>
+            <span className="lg:hidden text-xs text-slate-500 truncate">
+              长按空白新建 · 长按任务拖动
+            </span>
             {lastUndo && (
               <button
                 type="button"
                 onClick={() => revertTaskTime(lastUndo.taskId, lastUndo.prevTime)}
-                className="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold transition"
+                className="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold transition shrink-0"
               >
                 ↩ 撤回至 {lastUndo.prevTime}
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <span className="text-xs text-slate-500">吸附：</span>
             <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-xs font-semibold">
               {([10, 15, 30] as const).map((m) => (
                 <button
                   key={m}
                   onClick={() => setSnapMinutes(m)}
-                  className={`px-2.5 py-1 rounded-lg transition ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg transition ${
                     snapMinutes === m ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600'
                   }`}
                 >
@@ -527,14 +765,14 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
         </div>
 
         {/* All-day tasks strip */}
-        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center gap-2 flex-wrap shrink-0">
+        <div className="px-3 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
           <span className="text-xs font-semibold text-slate-500 shrink-0">全天</span>
-          {allDayTasks.length === 0 && <span className="text-xs text-slate-400">无全天任务</span>}
+          {allDayTasks.length === 0 && <span className="text-xs text-slate-400 shrink-0">无全天任务</span>}
           {allDayTasks.map((t) => (
             <button
               key={t.id}
               onClick={() => openEditModal(t)}
-              className={`px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium shadow-2xs ${
+              className={`px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium shadow-2xs shrink-0 ${
                 t.is_completed ? 'line-through text-slate-400' : 'text-slate-700'
               }`}
             >
@@ -543,15 +781,24 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
           ))}
         </div>
 
+        {/* Floating drag hint banner when long-press dragging */}
+        {dragBanner && (
+          <div className="pointer-events-none absolute top-[96px] left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-indigo-600 text-white text-xs font-bold shadow-lg whitespace-nowrap">
+            {dragBanner}
+          </div>
+        )}
+
         {/* Scrollable Hour Grid */}
         <div
           ref={scrollRef}
-          className={`flex-1 relative timeline-scroll select-none ${
-            scrollLocked ? 'overflow-hidden touch-none' : 'overflow-y-auto'
+          onContextMenu={(e) => e.preventDefault()}
+          className={`flex-1 min-h-0 relative timeline-scroll timeline-touch-surface ${
+            scrollLocked ? 'overflow-hidden touch-none' : 'overflow-y-auto touch-pan-y'
           }`}
         >
           <div
             ref={innerRef}
+            onPointerDown={handleBlankPointerDown}
             onPointerMove={handleBlankPointerMove}
             onPointerLeave={handleBlankPointerLeave}
             onClick={handleBlankClick}
@@ -566,7 +813,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                   className="group absolute left-0 right-0 border-t border-slate-100 hover:bg-indigo-50/35 flex items-start"
                   style={{ top: `${h * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
                 >
-                  <div className="w-14 pr-2.5 -mt-2 text-right font-mono text-xs text-slate-400 shrink-0">{hh}</div>
+                  <div className="w-12 sm:w-14 pr-2 sm:pr-2.5 -mt-2 text-right font-mono text-xs text-slate-400 shrink-0">{hh}</div>
                   <div className="flex-1 h-full border-l border-slate-100 relative">
                     <div className="border-t border-dashed border-slate-100 mt-[32px]" />
                     <button
@@ -576,7 +823,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                         e.stopPropagation();
                         openCreateModal(hh);
                       }}
-                      className="opacity-0 group-hover:opacity-100 transition absolute right-3 top-1.5 px-2 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold shadow-sm"
+                      className="hidden sm:block opacity-0 group-hover:opacity-100 transition absolute right-3 top-1.5 px-2 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold shadow-sm"
                     >
                       + {hh}
                     </button>
@@ -588,7 +835,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
             {/* Current time red line */}
             {isTodaySelected && (
               <div
-                className="absolute left-14 right-3 pointer-events-none z-20 flex items-center"
+                className="absolute left-12 sm:left-14 right-3 pointer-events-none z-20 flex items-center"
                 style={{ top: `${(nowMinutes / 60) * HOUR_HEIGHT}px` }}
               >
                 <div className="w-2.5 h-2.5 rounded-full bg-rose-500 -ml-1.5" />
@@ -601,8 +848,8 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
             {/* Live Snap Guide */}
             {guideTop !== null && (
-              <div className="absolute left-14 right-3 pointer-events-none z-30 flex items-center" style={{ top: `${guideTop}px` }}>
-                <span className="-ml-12 mr-2 px-2 py-0.5 rounded-lg bg-indigo-600 text-white font-mono text-xs font-bold shadow">
+              <div className="absolute left-12 sm:left-14 right-3 pointer-events-none z-30 flex items-center" style={{ top: `${guideTop}px` }}>
+                <span className="-ml-11 sm:-ml-12 mr-2 px-1.5 sm:px-2 py-0.5 rounded-lg bg-indigo-600 text-white font-mono text-xs font-bold shadow">
                   {guideTime}
                 </span>
                 <div className="flex-1 border-t-2 border-dashed border-indigo-500" />
@@ -614,23 +861,34 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
               const isDraggingThis = dragPreview?.id === task.id;
               const startMin = hhmmToMins(task.due_time || '09:00');
               const top = isDraggingThis ? dragPreview.top : (startMin / 60) * HOUR_HEIGHT;
-              const height = Math.max(40, ((task.duration_minutes || 60) / 60) * HOUR_HEIGHT);
+              const height = Math.max(42, ((task.duration_minutes || 60) / 60) * HOUR_HEIGHT);
               const displayTime = isDraggingThis ? dragPreview.time : task.due_time;
+              const layout = overlapLayout[task.id] || { col: 0, total: 1 };
+              const widthPct = 100 / layout.total;
+              const leftPct = layout.col * widthPct;
 
               return (
                 <div
                   key={task.id}
                   onPointerDown={(e) => handleTaskPointerDown(e, task)}
+                  onContextMenu={(e) => e.preventDefault()}
                   onClick={(e) => e.stopPropagation()}
-                  style={{ top: `${top}px`, height: `${height}px` }}
-                  className={`absolute left-16 right-4 rounded-xl border-l-4 px-3 py-1.5 shadow-sm cursor-grab active:cursor-grabbing select-none ${
-                    isDraggingThis ? 'dragging-block bg-indigo-50 border-indigo-600 text-indigo-950' :
-                    task.is_completed ? 'bg-slate-100 border-slate-300 text-slate-400' :
-                    'bg-indigo-50/95 border-indigo-500 text-indigo-950'
+                  style={{
+                    top: `${top}px`,
+                    height: `${height}px`,
+                    left: `calc(3.25rem + ${leftPct}% * (100% - 4rem) / 100)`,
+                    width: `calc((100% - 4rem) * ${widthPct / 100} - 4px)`,
+                  }}
+                  className={`absolute rounded-xl border-l-4 px-2.5 sm:px-3 py-1.5 shadow-sm cursor-grab active:cursor-grabbing timeline-touch-surface ${
+                    isDraggingThis
+                      ? 'dragging-block bg-indigo-100 border-indigo-600 text-indigo-950 ring-2 ring-indigo-500'
+                      : task.is_completed
+                        ? 'bg-slate-100 border-slate-300 text-slate-400'
+                        : 'bg-indigo-50/95 border-indigo-500 text-indigo-950'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <button
                         type="button"
                         onPointerDown={(e) => e.stopPropagation()}
@@ -650,7 +908,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                     </div>
                     <span className="text-xs font-mono font-semibold shrink-0">{displayTime}</span>
                   </div>
-                  <div className="text-[11px] opacity-75 mt-0.5 pl-6 truncate flex items-center gap-2">
+                  <div className="text-[11px] opacity-75 mt-0.5 pl-5 truncate flex items-center gap-2">
                     <span>{task.list_name || '任务'}</span>
                     {task.steps && task.steps.length > 0 && (
                       <span>☑️ {task.steps.filter((s) => s.is_completed).length}/{task.steps.length}</span>
@@ -666,8 +924,8 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
       {/* Create / Edit Timeline Task Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={submitModal} className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <form onSubmit={submitModal} className="w-full max-w-[460px] max-h-[90dvh] overflow-y-auto bg-white rounded-3xl p-4 sm:p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">{editingTask ? '编辑时间轴任务' : '在时间轴新建任务'}</h3>
               <button type="button" onClick={() => setModalOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
@@ -678,7 +936,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-semibold text-slate-500">任务标题</label>
-                <div className="mt-1 flex items-center gap-2">
+                <div className="mt-1 flex items-center gap-2 w-full min-w-0">
                   <input
                     type="text"
                     required
@@ -686,7 +944,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
                     placeholder="例如：评审方案"
-                    className="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-0"
+                    className="flex-1 w-0 min-w-0 px-3 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   <button
                     type="button"
@@ -702,12 +960,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
+                <div className="min-w-0">
                   <label className="text-xs font-semibold text-slate-500">归属清单</label>
                   <select
                     value={formListId}
                     onChange={(e) => setFormListId(e.target.value)}
-                    className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+                    className="mt-1 w-full min-w-0 px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
                   >
                     {lists.map((l) => (
                       <option key={l.id} value={l.id}>
@@ -717,12 +975,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                     ))}
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="text-xs font-semibold text-slate-500">重复规则</label>
                   <select
                     value={formRecurrence}
                     onChange={(e) => setFormRecurrence(e.target.value as RecurrenceRule)}
-                    className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+                    className="mt-1 w-full min-w-0 px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
                   >
                     {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
                       <option key={key} value={key}>
@@ -733,17 +991,17 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="min-w-0">
                   <label className="text-xs font-semibold text-slate-500">日期</label>
                   <input
                     type="date"
                     value={formDate}
                     onChange={(e) => setFormDate(e.target.value)}
-                    className="mt-1 w-full px-3 py-2 rounded-xl bg-slate-100 text-xs font-mono"
+                    className="mt-1 w-full min-w-0 px-3 py-2 rounded-xl bg-slate-100 text-xs font-mono"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-slate-500">精确时间</label>
                     <label className="flex items-center gap-1 text-xs text-slate-600 cursor-pointer">
@@ -761,12 +1019,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                     disabled={formAllDay}
                     value={formTime}
                     onChange={(e) => setFormTime(e.target.value)}
-                    className="mt-1 w-full px-3 py-2 rounded-xl bg-slate-100 disabled:opacity-45 text-xs font-mono"
+                    className="mt-1 w-full min-w-0 px-3 py-2 rounded-xl bg-slate-100 disabled:opacity-45 text-xs font-mono"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
@@ -800,21 +1058,21 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                       type="checkbox"
                       checked={Boolean(s.is_completed)}
                       onChange={() => handleToggleStep(s)}
-                      className="accent-indigo-600 w-3.5 h-3.5"
+                      className="accent-indigo-600 w-3.5 h-3.5 shrink-0"
                     />
-                    <span className={`flex-1 ${s.is_completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                    <span className={`flex-1 min-w-0 break-words ${s.is_completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>
                       {s.title}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleDeleteStep(s)}
-                      className="text-slate-400 hover:text-rose-500 p-0.5"
+                      className="text-slate-400 hover:text-rose-500 p-0.5 shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
-                <div className="flex items-center gap-1.5 pt-0.5">
+                <div className="flex items-center gap-1.5 pt-0.5 w-full min-w-0">
                   <input
                     type="text"
                     placeholder="+ 添加子任务步骤..."
@@ -826,12 +1084,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                         handleAddStep();
                       }
                     }}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                    className="flex-1 w-0 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
                   />
                   <button
                     type="button"
                     onClick={handleAddStep}
-                    className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
+                    className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                   </button>

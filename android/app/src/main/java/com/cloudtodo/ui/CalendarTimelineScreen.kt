@@ -4,6 +4,7 @@ import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,15 +38,26 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -53,12 +65,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.TaskEntity
+import kotlinx.coroutines.isActive
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val HOUR_HEIGHT_DP = 64
+
+private sealed interface TimelineDragMode {
+    data object CreateBlank : TimelineDragMode
+    data class MoveTask(val task: TaskEntity) : TimelineDragMode
+}
+
+private fun formatMinutesHHmm(totalMins: Int): String {
+    val clamped = totalMins.coerceIn(0, 23 * 60 + 55)
+    return String.format(Locale.US, "%02d:%02d", clamped / 60, clamped % 60)
+}
 
 @Composable
 fun CalendarTimelineScreen(
@@ -67,9 +91,12 @@ fun CalendarTimelineScreen(
     onBack: () -> Unit,
     onOpenTask: (TaskEntity) -> Unit,
     onToggleComplete: (TaskEntity) -> Unit,
-    onAddTimedTask: (date: String, time: String) -> Unit
+    onAddTimedTask: (date: String, time: String) -> Unit,
+    onRescheduleTask: (task: TaskEntity, newTime: String) -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val today = remember { LocalDate.now() }
     var selectedDate by remember { mutableStateOf(today) }
     var snapMinutes by remember { mutableIntStateOf(15) }
@@ -86,9 +113,74 @@ fun CalendarTimelineScreen(
     val now = LocalTime.now()
     val nowMinutes = now.hour * 60 + now.minute
 
+    // Long-press drag + edge auto-scroll state
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var dragMode by remember { mutableStateOf<TimelineDragMode?>(null) }
+    var pointerViewportY by remember { mutableFloatStateOf(0f) }
+    var snappedTargetMinutes by remember { mutableIntStateOf(9 * 60) }
+    var edgeScrollDir by remember { mutableIntStateOf(0) } // -1 up, 0 none, +1 down
+
+    val latestTimedTasks by rememberUpdatedState(timedTasks)
+    val latestSnapMinutes by rememberUpdatedState(snapMinutes)
+    val latestSelectedKey by rememberUpdatedState(selectedKey)
+
+    val hourHeightPx = with(density) { HOUR_HEIGHT_DP.dp.toPx() }
+    val timeColumnPx = with(density) { 56.dp.toPx() }
+    val edgeZonePx = with(density) { 72.dp.toPx() }
+    val maxScrollStepPx = with(density) { 12.dp.toPx() }
+
+    fun computeSnappedMinutes(viewportY: Float): Int {
+        val contentY = (viewportY + scrollState.value).coerceIn(0f, 24f * hourHeightPx - 1f)
+        val rawMin = (contentY / hourHeightPx) * 60f
+        val snap = latestSnapMinutes
+        return ((rawMin / snap).roundToInt() * snap).coerceIn(0, 23 * 60 + (60 - snap).coerceAtMost(50))
+    }
+
     LaunchedEffect(Unit) {
-        val targetDp = ((now.hour - 1).coerceAtLeast(0)) * HOUR_HEIGHT_DP
-        scrollState.scrollTo(targetDp * 2)
+        val initialY = (((now.hour - 1).coerceAtLeast(0)) * hourHeightPx).roundToInt()
+        scrollState.scrollTo(initialY)
+    }
+
+    // Smooth 60fps edge auto-scroll while long-press dragging near top/bottom of timeline viewport
+    LaunchedEffect(dragMode) {
+        if (dragMode == null) {
+            edgeScrollDir = 0
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            withFrameNanos { }
+            val h = viewportHeightPx.toFloat()
+            val y = pointerViewportY
+            if (h > 0f) {
+                val delta = when {
+                    y < edgeZonePx -> {
+                        edgeScrollDir = -1
+                        val ratio = ((edgeZonePx - y) / edgeZonePx).coerceIn(0f, 1f)
+                        -(maxScrollStepPx * (0.3f + 0.7f * ratio))
+                    }
+                    y > h - edgeZonePx -> {
+                        edgeScrollDir = 1
+                        val ratio = ((y - (h - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
+                        maxScrollStepPx * (0.3f + 0.7f * ratio)
+                    }
+                    else -> {
+                        edgeScrollDir = 0
+                        0f
+                    }
+                }
+                if (delta != 0f) {
+                    val nextScroll = (scrollState.value + delta).roundToInt().coerceIn(0, scrollState.maxValue)
+                    if (nextScroll != scrollState.value) {
+                        scrollState.scrollTo(nextScroll)
+                        val nextMins = computeSnappedMinutes(y)
+                        if (nextMins != snappedTargetMinutes) {
+                            snappedTargetMinutes = nextMins
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Box(
@@ -99,6 +191,7 @@ fun CalendarTimelineScreen(
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Top bar
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -209,7 +302,7 @@ fun CalendarTimelineScreen(
                 ) {
                     Text("全天", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextSecondary)
                     if (allDayTasks.isEmpty()) {
-                        Text("无全天任务", fontSize = 12.sp, color = AppColors.TextMuted)
+                        Text("长按空白处拖动可精确定位新建，长按任务可改时间", fontSize = 11.sp, color = AppColors.TextMuted)
                     } else {
                         allDayTasks.forEach { t ->
                             Surface(
@@ -231,121 +324,293 @@ fun CalendarTimelineScreen(
             }
             HorizontalDivider(color = AppColors.Divider)
 
-            Box(modifier = Modifier.weight(1f).verticalScroll(scrollState)) {
-                Box(modifier = Modifier.fillMaxWidth().height((24 * HOUR_HEIGHT_DP).dp)) {
-                    for (h in 0..23) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(HOUR_HEIGHT_DP.dp)
-                                .offset(y = (h * HOUR_HEIGHT_DP).dp)
-                                .clickable { onAddTimedTask(selectedKey, String.format(Locale.US, "%02d:00", h)) }
-                        ) {
-                            Text(
-                                text = String.format(Locale.US, "%02d:00", h),
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppColors.TextMuted,
-                                modifier = Modifier.width(54.dp).padding(start = 10.dp, top = 2.dp)
-                            )
-                            Box(modifier = Modifier.weight(1f)) {
-                                HorizontalDivider(color = AppColors.RuleLine, thickness = 1.dp)
-                            }
-                        }
-                    }
+            // Outer viewport Box handles long-press + drag + edge auto-scroll in viewport coordinates
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { viewportHeightPx = it.height }
+                    .pointerInput(hourHeightPx) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                pointerViewportY = startOffset.y
+                                val contentY = startOffset.y + scrollState.value
 
-                    if (selectedDate == today) {
-                        val redY = ((nowMinutes / 60f) * HOUR_HEIGHT_DP).dp
-                        Row(modifier = Modifier.fillMaxWidth().offset(y = redY), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(color = AppColors.Danger, shape = RoundedCornerShape(999.dp), modifier = Modifier.padding(start = 6.dp)) {
+                                // Check if user long-pressed on an existing timed task card
+                                val hitTask = if (startOffset.x >= timeColumnPx) {
+                                    latestTimedTasks.lastOrNull { task ->
+                                        val h = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
+                                        val m = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
+                                        val topPx = ((h * 60 + m) / 60f) * hourHeightPx
+                                        val heightPx = (task.durationMinutes.coerceAtLeast(35) / 60f) * hourHeightPx
+                                        contentY in topPx..(topPx + heightPx)
+                                    }
+                                } else null
+
+                                if (hitTask != null) {
+                                    val h = hitTask.dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
+                                    val m = hitTask.dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
+                                    snappedTargetMinutes = h * 60 + m
+                                    dragMode = TimelineDragMode.MoveTask(hitTask)
+                                } else {
+                                    snappedTargetMinutes = computeSnappedMinutes(startOffset.y)
+                                    dragMode = TimelineDragMode.CreateBlank
+                                }
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                pointerViewportY = change.position.y.coerceIn(0f, viewportHeightPx.toFloat().coerceAtLeast(1f))
+                                val nextMins = computeSnappedMinutes(pointerViewportY)
+                                if (nextMins != snappedTargetMinutes) {
+                                    snappedTargetMinutes = nextMins
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onDragEnd = {
+                                val finishedMode = dragMode
+                                val finalTime = formatMinutesHHmm(snappedTargetMinutes)
+                                dragMode = null
+                                edgeScrollDir = 0
+                                when (finishedMode) {
+                                    TimelineDragMode.CreateBlank -> {
+                                        onAddTimedTask(latestSelectedKey, finalTime)
+                                    }
+                                    is TimelineDragMode.MoveTask -> {
+                                        if (finishedMode.task.dueTime != finalTime) {
+                                            onRescheduleTask(finishedMode.task, finalTime)
+                                        }
+                                    }
+                                    null -> Unit
+                                }
+                            },
+                            onDragCancel = {
+                                dragMode = null
+                                edgeScrollDir = 0
+                            }
+                        )
+                    }
+            ) {
+                // Scrollable 24-hour inner canvas (scrolling disabled while dragMode is active)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState, enabled = dragMode == null)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().height((24 * HOUR_HEIGHT_DP).dp)) {
+                        for (h in 0..23) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(HOUR_HEIGHT_DP.dp)
+                                    .offset(y = (h * HOUR_HEIGHT_DP).dp)
+                            ) {
                                 Text(
-                                    text = String.format(Locale.US, "%02d:%02d", now.hour, now.minute),
-                                    color = Color.White,
-                                    fontSize = 10.sp,
+                                    text = String.format(Locale.US, "%02d:00", h),
+                                    fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    color = AppColors.TextMuted,
+                                    modifier = Modifier.width(54.dp).padding(start = 10.dp, top = 2.dp)
                                 )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    HorizontalDivider(color = AppColors.RuleLine, thickness = 1.dp)
+                                    // Subtle half-hour guide line
+                                    HorizontalDivider(
+                                        color = AppColors.RuleLine.copy(alpha = 0.45f),
+                                        thickness = 0.6.dp,
+                                        modifier = Modifier.offset(y = (HOUR_HEIGHT_DP / 2).dp)
+                                    )
+                                }
                             }
-                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AppColors.Danger))
-                            Box(modifier = Modifier.weight(1f).height(2.dp).background(AppColors.Danger))
                         }
-                    }
 
-                    timedTasks.forEach { task ->
-                        val h = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
-                        val m = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
-                        val startMins = h * 60 + m
-                        val topDp = ((startMins / 60f) * HOUR_HEIGHT_DP).dp
-                        val heightDp = ((task.durationMinutes.coerceAtLeast(35) / 60f) * HOUR_HEIGHT_DP).dp
-                        val accent = if (task.isCompleted) AppColors.TextMuted else if (task.isImportant) AppColors.AccentRose else AppColors.AccentBlue
+                        // Current time red line
+                        if (selectedDate == today) {
+                            val redY = ((nowMinutes / 60f) * HOUR_HEIGHT_DP).dp
+                            Row(modifier = Modifier.fillMaxWidth().offset(y = redY), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(color = AppColors.Danger, shape = RoundedCornerShape(999.dp), modifier = Modifier.padding(start = 6.dp)) {
+                                    Text(
+                                        text = String.format(Locale.US, "%02d:%02d", now.hour, now.minute),
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AppColors.Danger))
+                                Box(modifier = Modifier.weight(1f).height(2.dp).background(AppColors.Danger))
+                            }
+                        }
 
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = AppColors.Surface,
-                            shadowElevation = if (AppColors.IsDark) 0.dp else 1.dp,
-                            modifier = Modifier
-                                .padding(start = 60.dp, end = 12.dp)
-                                .fillMaxWidth()
-                                .height(heightDp)
-                                .offset(y = topDp)
-                                .clickable { onOpenTask(task) }
-                        ) {
-                            Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.width(4.dp).fillMaxHeight().background(accent))
-                                Spacer(Modifier.size(10.dp))
+                        // Timed task blocks
+                        timedTasks.forEach { task ->
+                            val isMovingThis = (dragMode as? TimelineDragMode.MoveTask)?.task?.id == task.id
+                            val h = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
+                            val m = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
+                            val startMins = if (isMovingThis) snappedTargetMinutes else (h * 60 + m)
+                            val displayTime = if (isMovingThis) formatMinutesHHmm(snappedTargetMinutes) else (task.dueTime ?: "")
+                            val topDp = ((startMins / 60f) * HOUR_HEIGHT_DP).dp
+                            val heightDp = ((task.durationMinutes.coerceAtLeast(35) / 60f) * HOUR_HEIGHT_DP).dp
+                            val accent = if (task.isCompleted) AppColors.TextMuted else if (task.isImportant) AppColors.AccentRose else AppColors.AccentBlue
+
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isMovingThis) accent.copy(alpha = 0.22f) else AppColors.Surface,
+                                shadowElevation = if (isMovingThis) 10.dp else if (AppColors.IsDark) 0.dp else 1.dp,
+                                modifier = Modifier
+                                    .padding(start = 60.dp, end = 12.dp)
+                                    .fillMaxWidth()
+                                    .height(heightDp)
+                                    .offset(y = topDp)
+                                    .then(
+                                        if (isMovingThis) Modifier.border(1.5.dp, accent, RoundedCornerShape(8.dp))
+                                        else Modifier
+                                    )
+                                    .alpha(if (dragMode != null && !isMovingThis) 0.55f else 1f)
+                                    .clickable(enabled = dragMode == null) { onOpenTask(task) }
+                            ) {
+                                Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.width(4.dp).fillMaxHeight().background(accent))
+                                    Spacer(Modifier.size(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(19.dp)
+                                            .clip(CircleShape)
+                                            .background(if (task.isCompleted) accent else Color.Transparent)
+                                            .border(1.5.dp, accent, CircleShape)
+                                            .clickable(enabled = dragMode == null) { onToggleComplete(task) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (task.isCompleted) Icon(Icons.Default.Check, null, tint = AppColors.OnAccent, modifier = Modifier.size(12.dp))
+                                    }
+                                    Spacer(Modifier.size(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = task.title,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                        )
+                                        listNameById[task.listId]?.let { Text(it, fontSize = 11.sp, color = AppColors.TextSecondary, maxLines = 1) }
+                                    }
+                                    Text(
+                                        text = displayTime,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = accent,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(end = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Live snapped horizontal guide line + floating time bubble during long-press drag
+                        if (dragMode != null) {
+                            val guideY = ((snappedTargetMinutes / 60f) * HOUR_HEIGHT_DP).dp
+                            val timeText = formatMinutesHHmm(snappedTargetMinutes)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset(y = (guideY - 12.dp).coerceAtLeast(0.dp)),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = AppColors.AccentBlue,
+                                    shape = RoundedCornerShape(999.dp),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                ) {
+                                    Text(
+                                        text = timeText,
+                                        color = AppColors.OnAccent,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .size(19.dp)
+                                        .size(9.dp)
                                         .clip(CircleShape)
-                                        .background(if (task.isCompleted) accent else Color.Transparent)
-                                        .border(1.5.dp, accent, CircleShape)
-                                        .clickable { onToggleComplete(task) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (task.isCompleted) Icon(Icons.Default.Check, null, tint = AppColors.OnAccent, modifier = Modifier.size(12.dp))
-                                }
-                                Spacer(Modifier.size(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = task.title,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                                    )
-                                    listNameById[task.listId]?.let { Text(it, fontSize = 11.sp, color = AppColors.TextSecondary, maxLines = 1) }
-                                }
-                                Text(
-                                    text = task.dueTime ?: "",
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = accent,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(end = 10.dp)
+                                        .background(AppColors.AccentBlue)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(2.dp)
+                                        .background(AppColors.AccentBlue)
                                 )
                             }
                         }
                     }
                 }
+
+                // Subtle edge auto-scroll glow indicator at top/bottom when finger enters edge zone
+                if (edgeScrollDir == -1) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .align(Alignment.TopCenter)
+                            .background(Brush.verticalGradient(listOf(AppColors.AccentBlue.copy(alpha = 0.28f), Color.Transparent)))
+                    )
+                } else if (edgeScrollDir == 1) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, AppColors.AccentBlue.copy(alpha = 0.28f))))
+                    )
+                }
+
+                // Floating action hint pill at top while dragging
+                dragMode?.let { mode ->
+                    val label = when (mode) {
+                        TimelineDragMode.CreateBlank -> "松开在 ${formatMinutesHHmm(snappedTargetMinutes)} 新建任务"
+                        is TimelineDragMode.MoveTask -> "松开调整至 ${formatMinutesHHmm(snappedTargetMinutes)}"
+                    }
+                    Surface(
+                        color = AppColors.AccentBlue,
+                        shape = RoundedCornerShape(999.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = AppColors.OnAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
-        FloatingActionButton(
-            onClick = {
-                TimePickerDialog(context, { _, h, m ->
-                    val snappedM = (m / snapMinutes) * snapMinutes
-                    onAddTimedTask(selectedKey, String.format(Locale.US, "%02d:%02d", h, snappedM))
-                }, now.hour, now.minute, true).show()
-            },
-            shape = CircleShape,
-            containerColor = AppColors.AccentBlue,
-            contentColor = AppColors.OnAccent,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "新建日程", modifier = Modifier.size(26.dp))
+        if (dragMode == null) {
+            FloatingActionButton(
+                onClick = {
+                    TimePickerDialog(context, { _, h, m ->
+                        val snappedM = (m / snapMinutes) * snapMinutes
+                        onAddTimedTask(selectedKey, String.format(Locale.US, "%02d:%02d", h, snappedM))
+                    }, now.hour, now.minute, true).show()
+                },
+                shape = CircleShape,
+                containerColor = AppColors.AccentBlue,
+                contentColor = AppColors.OnAccent,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "新建日程", modifier = Modifier.size(26.dp))
+            }
         }
     }
 }

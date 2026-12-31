@@ -599,7 +599,10 @@ private fun CloudToDoRoot(
                         onBack = { destination = null },
                         onOpenTask = { selectedTaskId = it.id },
                         onToggleComplete = ::handleToggleComplete,
-                        onAddTimedTask = { date, time -> pendingTimedCreate = date to time }
+                        onAddTimedTask = { date, time -> pendingTimedCreate = date to time },
+                        onRescheduleTask = { task, newTime ->
+                            handleUpdateTask(task.copy(dueTime = newTime))
+                        }
                     )
                 }
 

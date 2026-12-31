@@ -89,16 +89,16 @@ export function TaskDrawer({
                 </button>
               </div>
             ))}
-            <div className="flex items-center gap-1.5 pt-1">
+            <div className="flex items-center gap-1.5 pt-1 w-full min-w-0">
               <input
                 type="text"
                 placeholder="+ 添加子任务步骤"
                 value={stepText}
                 onChange={(e) => setStepText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && submitStep()}
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                className="flex-1 w-0 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
               />
-              <button onClick={submitStep} className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100">
+              <button onClick={submitStep} className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 shrink-0">
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -134,18 +134,18 @@ export function TaskDrawer({
               </option>
             ))}
           </select>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               type="date"
               value={task.due_date || ''}
               onChange={(e) => onUpdate(task.id, { due_date: e.target.value || null })}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+              className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
             />
             <input
               type="time"
               value={task.due_time || ''}
               onChange={(e) => onUpdate(task.id, { due_time: e.target.value || null })}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+              className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
             />
           </div>
           <div className="flex items-center justify-between pt-1">
