@@ -289,11 +289,10 @@ class MyDayWidget : GlanceAppWidget() {
                 putExtra("widget_action", "open_scope")
                 putExtra("widget_scope", effectiveScope)
             }
-            val quickAddIntent = Intent(context, MainActivity::class.java).apply {
-                data = Uri.parse("cloudtodo://widget/add/$appWidgetId/$effectiveScope")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("widget_action", "quick_add_scope")
-                putExtra("widget_scope", effectiveScope)
+            val quickAddIntent = Intent(context, WidgetQuickAddActivity::class.java).apply {
+                data = Uri.parse("cloudtodo://widget/add/$appWidgetId/$effectiveScope/$nonce")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                putExtra(WidgetQuickAddActivity.EXTRA_SCOPE, effectiveScope)
             }
             val openDesktopPickerIntent = Intent(context, WidgetListPickerActivity::class.java).apply {
                 data = Uri.parse("cloudtodo://widget/picker/$appWidgetId/$effectiveScope/$nonce")
