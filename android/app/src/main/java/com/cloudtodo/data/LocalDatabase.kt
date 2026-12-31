@@ -18,8 +18,10 @@ data class ListEntity(
     val name: String,
     val icon: String = "📋",
     val themeGradient: String = "theme-aurora",
+    val isDefault: Boolean = false,
     val shareEnabled: Boolean = false,
     val shareCode: String? = null,
+    val memberCount: Int = 1,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -37,29 +39,33 @@ data class TaskEntity(
     val durationMinutes: Int = 60,
     val reminderAt: Long? = null,
     val recurrenceRule: String = "none",
+    val creatorUsername: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
-    val syncStatus: String = "SYNCED" // SYNCED | PENDING_PUSH
+    val syncStatus: String = "SYNCED"
 )
 
 @Dao
 interface ListDao {
-    @Query("SELECT * FROM lists ORDER BY name ASC")
+    @Query("SELECT * FROM lists ORDER BY isDefault DESC, name ASC")
     fun observeLists(): Flow<List<ListEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ListEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ListEntity>)
+
+    @Query("DELETE FROM lists")
+    suspend fun clearAll()
 }
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC")
-    fun observeMyDay(today: String): Flow<List<TaskEntity>>
+    @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC")
+    fun observeAll(): Flow<List<TaskEntity>>
 
     @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC LIMIT 5")
     suspend fun getMyDaySnapshot(today: String): List<TaskEntity>
-
-    @Query("SELECT * FROM tasks WHERE listId = :listId ORDER BY isCompleted ASC, isImportant DESC, updatedAt DESC")
-    fun observeByList(listId: String): Flow<List<TaskEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(task: TaskEntity)
@@ -67,11 +73,14 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TaskEntity>)
 
-    @Query("SELECT * FROM tasks WHERE syncStatus = 'PENDING_PUSH'")
-    suspend fun getPendingSync(): List<TaskEntity>
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM tasks")
+    suspend fun clearAll()
 }
 
-@Database(entities = [ListEntity::class, TaskEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ListEntity::class, TaskEntity::class], version = 2, exportSchema = false)
 abstract class LocalDatabase : RoomDatabase() {
     abstract fun listDao(): ListDao
     abstract fun taskDao(): TaskDao
@@ -84,7 +93,10 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "cloudtodo_offline.db"
-                ).build().also { instance = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { instance = it }
             }
     }
 }

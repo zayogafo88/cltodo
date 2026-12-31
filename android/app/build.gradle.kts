@@ -54,6 +54,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // Built-in QR scanner for server URL / share code
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
     // Home screen widgets (4x2 & 2x2)
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")

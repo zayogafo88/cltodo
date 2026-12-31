@@ -5,13 +5,16 @@ import {
   LogOut,
   Menu,
   Plus,
+  QrCode,
   Search,
+  Settings,
   Shield,
   Star,
   Sun,
   Users,
   X,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { apiFetch, downloadBackupJson, getToken, setToken } from './api/client.ts';
 import {
   RECURRENCE_LABELS,
@@ -77,11 +80,21 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [newListOpen, setNewListOpen] = useState(false);
   const [newListName, setNewListName] = useState('');
+  const [gearOpen, setGearOpen] = useState(false);
+  const [appQrOpen, setAppQrOpen] = useState(false);
+  const [appQrUrl, setAppQrUrl] = useState('');
   const [fontSize, setFontSize] = useState<number>(() => {
     const saved = Number(localStorage.getItem('cloudtodo_font_size'));
     return [15, 17, 19, 21].includes(saved) ? saved : 17;
   });
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
+
+  useEffect(() => {
+    if (appQrOpen) {
+      const payload = `cloudtodo://connect?server=${encodeURIComponent(window.location.origin)}`;
+      QRCode.toDataURL(payload, { width: 220, margin: 2 }).then(setAppQrUrl).catch(() => {});
+    }
+  }, [appQrOpen]);
 
   useEffect(() => {
     document.documentElement.style.setProperty('--app-font-size', `${fontSize}px`);
@@ -319,17 +332,85 @@ export default function App() {
                 <div className="text-[11px] text-emerald-600">已连接云端 D1</div>
               </div>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="relative">
               <button
-                onClick={() => downloadBackupJson('user').then(() => showToast('已导出个人备份 JSON')).catch(() => showToast('导出失败'))}
-                title="导出 JSON 备份"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200"
+                type="button"
+                onClick={() => setGearOpen((v) => !v)}
+                title="设置与管理"
+                className={`p-2 rounded-xl transition ${
+                  gearOpen ? 'bg-indigo-100 text-indigo-700' : 'text-slate-500 hover:bg-slate-200 hover:text-slate-800'
+                }`}
               >
-                <Download className="w-4 h-4" />
+                <Settings className="w-4 h-4" />
               </button>
-              <button onClick={handleLogout} title="退出登录" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200">
-                <LogOut className="w-4 h-4" />
-              </button>
+
+              {gearOpen && (
+                <>
+                  <div onClick={() => setGearOpen(false)} className="fixed inset-0 z-40" />
+                  <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-2.5 z-50 space-y-1.5">
+                    <div className="px-2 py-1.5 rounded-xl bg-slate-50 space-y-1.5">
+                      <div className="text-xs font-semibold text-slate-500">字体大小</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {([15, 17, 19, 21] as const).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setFontSize(sz)}
+                            className={`py-1 rounded-lg text-xs font-semibold transition ${
+                              fontSize === sz ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {sz === 15 ? '小' : sz === 17 ? '中' : sz === 19 ? '大' : '特'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => { setGearOpen(false); setAppQrOpen(true); }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <QrCode className="w-4 h-4 text-indigo-600" />
+                      <span>手机 App 扫码连接</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGearOpen(false);
+                        downloadBackupJson('user').then(() => showToast('已导出个人备份 JSON')).catch(() => showToast('导出失败'));
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <Download className="w-4 h-4 text-slate-500" />
+                      <span>导出 JSON 备份</span>
+                    </button>
+
+                    {user.role === 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => { setGearOpen(false); setMode({ type: 'admin' }); setSidebarOpen(false); }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition"
+                      >
+                        <Shield className="w-4 h-4" />
+                        <span>管理员后台</span>
+                      </button>
+                    )}
+
+                    <div className="border-t border-slate-100 my-1" />
+
+                    <button
+                      type="button"
+                      onClick={() => { setGearOpen(false); handleLogout(); }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>退出登录</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -409,42 +490,13 @@ export default function App() {
           </div>
         </div>
 
-        <div className="pt-3 border-t border-slate-200 space-y-2">
-          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white border border-slate-200">
-            <span className="text-xs font-medium text-slate-500">字号</span>
-            <div className="flex items-center gap-1">
-              {([15, 17, 19, 21] as const).map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setFontSize(sz)}
-                  className={`px-2 py-0.5 rounded-lg text-xs font-semibold transition ${
-                    fontSize === sz
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {sz === 15 ? '小' : sz === 17 ? '中' : sz === 19 ? '大' : '特'}
-                </button>
-              ))}
-            </div>
-          </div>
+        <div className="pt-3 border-t border-slate-200">
           <button
             onClick={() => setNewListOpen(true)}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 transition"
           >
             <Plus className="w-4 h-4" /> 新建自定义清单
           </button>
-          {user.role === 'admin' && (
-            <button
-              onClick={() => { setMode({ type: 'admin' }); setSidebarOpen(false); }}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition ${
-                mode.type === 'admin' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <Shield className="w-4 h-4" /> 管理员后台
-            </button>
-          )}
         </div>
       </aside>
 
@@ -706,6 +758,40 @@ export default function App() {
               加入共享清单
             </button>
           </form>
+        </div>
+      )}
+
+      {appQrOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4 text-center">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">手机 App 扫码连接</h3>
+              <button type="button" onClick={() => setAppQrOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">打开 CloudToDo Android 版登录页或设置页，点击「扫码录入地址」扫描下方二维码即可自动填入服务器地址：</p>
+            <div className="flex justify-center">
+              {appQrUrl ? (
+                <img src={appQrUrl} alt="CloudToDo 服务器二维码" className="w-48 h-48 rounded-2xl border border-slate-200 p-2 bg-white shadow-sm" />
+              ) : (
+                <div className="w-48 h-48 rounded-2xl bg-slate-100 flex items-center justify-center text-xs text-slate-400">生成中...</div>
+              )}
+            </div>
+            <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-600 break-all">
+              {window.location.origin}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(window.location.origin);
+                showToast('已复制服务器地址');
+              }}
+              className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+            >
+              复制服务器地址
+            </button>
+          </div>
         </div>
       )}
 

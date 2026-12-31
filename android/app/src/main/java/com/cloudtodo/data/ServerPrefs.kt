@@ -2,6 +2,7 @@ package com.cloudtodo.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,27 +15,41 @@ private val Context.dataStore by preferencesDataStore(name = "cloudtodo_prefs")
 class ServerPrefs(private val context: Context) {
     private val keyServerUrl = stringPreferencesKey("server_url")
     private val keyToken = stringPreferencesKey("bearer_token")
+    private val keyUsername = stringPreferencesKey("username")
     private val keySyncCursor = longPreferencesKey("sync_cursor")
+    private val keyFontScale = floatPreferencesKey("font_scale")
 
     val serverUrl: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[keyServerUrl]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
     }
 
     val token: Flow<String?> = context.dataStore.data.map { prefs -> prefs[keyToken] }
+    val username: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyUsername] ?: "" }
     val syncCursor: Flow<Long> = context.dataStore.data.map { prefs -> prefs[keySyncCursor] ?: 0L }
+    val fontScale: Flow<Float> = context.dataStore.data.map { prefs -> prefs[keyFontScale] ?: 1.05f }
 
     suspend fun saveServerUrl(url: String) {
         val normalized = url.trim().trimEnd('/')
         context.dataStore.edit { it[keyServerUrl] = normalized }
     }
 
-    suspend fun saveToken(token: String?) {
+    suspend fun saveSession(token: String?, username: String = "") {
         context.dataStore.edit {
-            if (token == null) it.remove(keyToken) else it[keyToken] = token
+            if (token == null) {
+                it.remove(keyToken)
+                it.remove(keyUsername)
+            } else {
+                it[keyToken] = token
+                it[keyUsername] = username
+            }
         }
     }
 
     suspend fun saveSyncCursor(cursor: Long) {
         context.dataStore.edit { it[keySyncCursor] = cursor }
+    }
+
+    suspend fun saveFontScale(scale: Float) {
+        context.dataStore.edit { it[keyFontScale] = scale.coerceIn(0.9f, 1.3f) }
     }
 }
