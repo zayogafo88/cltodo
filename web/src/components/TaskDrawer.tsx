@@ -59,7 +59,11 @@ export function TaskDrawer({
     }
   }
 
-  pendingRef.current = commitPendingEdits;
+  // 注意：必须在 effect 中更新 ref。cleanup 总是先于新 effect 执行，
+  // 因此切换任务时 cleanup 拿到的仍是“上一个任务”的闭包，不会把旧标题写到新任务上。
+  useEffect(() => {
+    pendingRef.current = commitPendingEdits;
+  });
   useEffect(() => () => pendingRef.current(), [task.id]);
 
   function handleClose() {
