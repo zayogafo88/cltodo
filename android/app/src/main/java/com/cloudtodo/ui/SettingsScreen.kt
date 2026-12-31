@@ -469,7 +469,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "CloudToDo Android · v2.7.0",
+                text = "CloudToDo Android · v2.8.0",
                 fontSize = 12.sp,
                 color = AppColors.TextMuted,
                 modifier = Modifier

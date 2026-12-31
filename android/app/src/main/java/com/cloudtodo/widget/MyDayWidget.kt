@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
@@ -47,6 +49,7 @@ import androidx.glance.layout.width
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import com.cloudtodo.MainActivity
 import com.cloudtodo.R
@@ -71,6 +74,11 @@ class MyDayWidget : GlanceAppWidget() {
     override val stateDefinition = PreferencesGlanceStateDefinition
 
     companion object {
+        val WIDGET_OPACITY_KEY = intPreferencesKey("widget_opacity_pct")
+        val WIDGET_FONT_SIZE_KEY = stringPreferencesKey("widget_font_size")
+        val WIDGET_SHOW_COMPLETED_KEY = booleanPreferencesKey("widget_show_completed")
+        val WIDGET_SHOW_DETAILS_KEY = booleanPreferencesKey("widget_show_details")
+
         /**
          * Updates the selected list scope for either a specific widget instance (when picked
          * directly on the home screen) or all active widgets (when picked in App Settings),
@@ -94,6 +102,47 @@ class MyDayWidget : GlanceAppWidget() {
                             updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
                                 prefs.toMutablePreferences().apply {
                                     this[WIDGET_SCOPE_KEY] = scopeKey
+                                    this[REFRESH_NONCE_KEY] = nonce
+                                }
+                            }
+                            widget.update(context, gid)
+                        }
+                    }
+                }
+            }
+        }
+
+        /**
+         * Updates appearance settings (opacity, font size, show completed, show details)
+         * for a specific widget instance directly from the floating home-screen settings sheet.
+         */
+        suspend fun updateConfig(
+            context: Context,
+            appWidgetId: Int? = null,
+            opacityPct: Int? = null,
+            fontSize: String? = null,
+            showCompleted: Boolean? = null,
+            showDetails: Boolean? = null
+        ) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = GlanceAppWidgetManager(context)
+                    val targetIds = if (appWidgetId != null && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        listOfNotNull(runCatching { manager.getGlanceIdBy(appWidgetId) }.getOrNull())
+                            .ifEmpty { manager.getGlanceIds(MyDayWidget::class.java) }
+                    } else {
+                        manager.getGlanceIds(MyDayWidget::class.java)
+                    }
+                    val widget = MyDayWidget()
+                    val nonce = System.currentTimeMillis()
+                    for (gid in targetIds) {
+                        runCatching {
+                            updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
+                                prefs.toMutablePreferences().apply {
+                                    opacityPct?.let { this[WIDGET_OPACITY_KEY] = it.coerceIn(0, 100) }
+                                    fontSize?.let { this[WIDGET_FONT_SIZE_KEY] = it }
+                                    showCompleted?.let { this[WIDGET_SHOW_COMPLETED_KEY] = it }
+                                    showDetails?.let { this[WIDGET_SHOW_DETAILS_KEY] = it }
                                     this[REFRESH_NONCE_KEY] = nonce
                                 }
                             }
@@ -141,21 +190,52 @@ class MyDayWidget : GlanceAppWidget() {
         val initialLists = runCatching { db.listDao().getAllSnapshot() }.getOrDefault(emptyList())
         val initialTasks = runCatching { db.taskDao().getAllPendingSnapshot() }.getOrDefault(emptyList())
 
-        // Adaptive Day/Night colors matching Microsoft To Do desktop widget
-        val cardBg = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1D2024))
         val textPrimary = ColorProvider(day = Color(0xFF111827), night = Color(0xFFE5E7EB))
         val textSecondary = ColorProvider(day = Color(0xFF6B7280), night = Color(0xFF9CA3AF))
         val iconTint = ColorProvider(day = Color(0xFF374151), night = Color(0xFFE5E7EB))
         val dividerColor = ColorProvider(day = Color(0xFFE5E7EB), night = Color(0xFF2B2F36))
 
         provideContent {
-            // Read live Glance state & live Room Flows INSIDE provideContent so switching lists
-            // or completing/editing tasks updates the home-screen widget immediately!
+            // Read live Glance state & live Room Flows INSIDE provideContent so switching lists,
+            // adjusting settings, or completing/editing tasks updates the widget immediately!
             @Suppress("UNUSED_VARIABLE")
             val nonce = currentState(REFRESH_NONCE_KEY) ?: 0L
             val rawScope = currentState(WIDGET_SCOPE_KEY) ?: initialScope
+            val opacityPct = (currentState(WIDGET_OPACITY_KEY) ?: 100).coerceIn(0, 100)
+            val fontSizeKey = currentState(WIDGET_FONT_SIZE_KEY) ?: "normal"
+            val showCompleted = currentState(WIDGET_SHOW_COMPLETED_KEY) ?: false
+            val showDetails = currentState(WIDGET_SHOW_DETAILS_KEY) ?: true
+
+            val bgAlpha = opacityPct / 100f
+            val cardBg = ColorProvider(
+                day = Color(0xFFFFFFFF).copy(alpha = bgAlpha),
+                night = Color(0xFF1D2024).copy(alpha = bgAlpha)
+            )
+
+            val headerSp = when (fontSizeKey) {
+                "compact" -> 14.sp
+                "large" -> 16.sp
+                else -> 15.sp
+            }
+            val titleSp = when (fontSizeKey) {
+                "compact" -> 12.5.sp
+                "large" -> 16.sp
+                else -> 14.sp
+            }
+            val detailSp = when (fontSizeKey) {
+                "compact" -> 10.sp
+                "large" -> 12.5.sp
+                else -> 11.sp
+            }
+            val rowPadY = when (fontSizeKey) {
+                "compact" -> 6.dp
+                "large" -> 10.dp
+                else -> 8.dp
+            }
+
             val lists by db.listDao().observeLists().collectAsState(initial = initialLists)
             val allTasks by db.taskDao().observeAll().collectAsState(initial = initialTasks)
+            val listNameById = lists.associate { it.id to it.name }
 
             val today = LocalDate.now().toString()
             val selectedList = if (rawScope.startsWith("list:")) {
@@ -169,23 +249,28 @@ class MyDayWidget : GlanceAppWidget() {
                 else -> "myday"
             }
 
-            val pendingTasks = allTasks.filter { !it.isCompleted }
-            val tasks = when {
-                effectiveScope == "myday" -> pendingTasks.filter { it.myDayDate == today }
-                effectiveScope == "important" -> pendingTasks.filter { it.isImportant }
-                effectiveScope == "planned" -> pendingTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
-                effectiveScope == "all" -> pendingTasks
-                selectedList != null -> pendingTasks.filter { it.listId == selectedList.id }
-                else -> pendingTasks.filter { it.myDayDate == today }
+            val scopedTasks = when {
+                effectiveScope == "myday" -> allTasks.filter { it.myDayDate == today }
+                effectiveScope == "important" -> allTasks.filter { it.isImportant }
+                effectiveScope == "planned" -> allTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
+                effectiveScope == "all" -> allTasks
+                selectedList != null -> allTasks.filter { it.listId == selectedList.id }
+                else -> allTasks.filter { it.myDayDate == today }
+            }
+
+            val tasks = if (showCompleted) {
+                scopedTasks.sortedBy { if (it.isCompleted) 1 else 0 }
+            } else {
+                scopedTasks.filter { !it.isCompleted }
             }
 
             val headerTitle = when {
-                effectiveScope == "myday" -> "我的一天 ⌄"
-                effectiveScope == "important" -> "重要 ⌄"
-                effectiveScope == "planned" -> "计划内 ⌄"
-                effectiveScope == "all" -> "全部待办 ⌄"
-                selectedList != null -> "${selectedList.name} ⌄"
-                else -> "我的一天 ⌄"
+                effectiveScope == "myday" -> "我的一天"
+                effectiveScope == "important" -> "重要"
+                effectiveScope == "planned" -> "计划内"
+                effectiveScope == "all" -> "全部待办"
+                selectedList != null -> selectedList.name
+                else -> "我的一天"
             }
 
             val themePreset = when {
@@ -215,10 +300,14 @@ class MyDayWidget : GlanceAppWidget() {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 putExtra(WidgetListPickerActivity.EXTRA_CURRENT_SCOPE, effectiveScope)
             }
-            val openSettingsIntent = Intent(context, MainActivity::class.java).apply {
-                data = Uri.parse("cloudtodo://widget/settings/$appWidgetId")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("widget_action", "settings")
+            val openWidgetSettingsIntent = Intent(context, WidgetSettingsActivity::class.java).apply {
+                data = Uri.parse("cloudtodo://widget/config/$appWidgetId/$nonce")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                putExtra(WidgetSettingsActivity.EXTRA_OPACITY, opacityPct)
+                putExtra(WidgetSettingsActivity.EXTRA_FONT_SIZE, fontSizeKey)
+                putExtra(WidgetSettingsActivity.EXTRA_SHOW_COMPLETED, showCompleted)
+                putExtra(WidgetSettingsActivity.EXTRA_SHOW_DETAILS, showDetails)
             }
 
             Column(
@@ -228,7 +317,7 @@ class MyDayWidget : GlanceAppWidget() {
                     .background(cardBg)
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                // Header row: Brand Check + "<List Name> ⌄" (pops desktop translucent picker!) | Refresh + Add + Settings
+                // Header row: Brand Check + [Title + Centered Vector Chevron] | Refresh + Add + Outlined Settings
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -243,18 +332,29 @@ class MyDayWidget : GlanceAppWidget() {
                             .clickable(actionStartActivity(openListIntent))
                     )
                     Spacer(GlanceModifier.width(8.dp))
-                    Text(
-                        text = headerTitle,
-                        maxLines = 1,
-                        style = TextStyle(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = textPrimary
-                        ),
+                    Row(
                         modifier = GlanceModifier
                             .defaultWeight()
-                            .clickable(actionStartActivity(openDesktopPickerIntent))
-                    )
+                            .clickable(actionStartActivity(openDesktopPickerIntent)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = headerTitle,
+                            maxLines = 1,
+                            style = TextStyle(
+                                fontSize = headerSp,
+                                fontWeight = FontWeight.Medium,
+                                color = textPrimary
+                            )
+                        )
+                        Spacer(GlanceModifier.width(4.dp))
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_widget_chevron_down),
+                            contentDescription = "切换列表",
+                            colorFilter = ColorFilter.tint(textPrimary),
+                            modifier = GlanceModifier.size(16.dp)
+                        )
+                    }
                     Box(
                         modifier = GlanceModifier
                             .size(30.dp)
@@ -286,14 +386,14 @@ class MyDayWidget : GlanceAppWidget() {
                     Box(
                         modifier = GlanceModifier
                             .size(30.dp)
-                            .clickable(actionStartActivity(openSettingsIntent)),
+                            .clickable(actionStartActivity(openWidgetSettingsIntent)),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
                             provider = ImageProvider(R.drawable.ic_widget_settings),
-                            contentDescription = "设置",
+                            contentDescription = "小组件设置",
                             colorFilter = ColorFilter.tint(iconTint),
-                            modifier = GlanceModifier.size(18.dp)
+                            modifier = GlanceModifier.size(19.dp)
                         )
                     }
                 }
@@ -307,17 +407,25 @@ class MyDayWidget : GlanceAppWidget() {
                     ) {
                         Text(
                             text = "暂无待办，点上方标题切换列表或点 + 添加任务",
-                            style = TextStyle(fontSize = 12.sp, color = textSecondary)
+                            style = TextStyle(fontSize = detailSp, color = textSecondary)
                         )
                     }
                 } else {
                     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                         items(tasks, itemId = { it.id.hashCode().toLong() }) { task ->
+                            val detailParts = buildList {
+                                if (!task.dueDate.isNullOrBlank() || !task.dueTime.isNullOrBlank()) {
+                                    add("${task.dueDate?.takeLast(5) ?: ""} ${task.dueTime ?: ""}".trim())
+                                }
+                                if (selectedList == null) {
+                                    listNameById[task.listId]?.let { add(it) }
+                                }
+                            }
                             Column(modifier = GlanceModifier.fillMaxWidth()) {
                                 Row(
                                     modifier = GlanceModifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
+                                        .padding(vertical = rowPadY),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
@@ -331,9 +439,12 @@ class MyDayWidget : GlanceAppWidget() {
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Image(
-                                            provider = ImageProvider(R.drawable.ic_widget_circle),
-                                            contentDescription = "完成",
-                                            colorFilter = ColorFilter.tint(rowAccent),
+                                            provider = ImageProvider(
+                                                if (task.isCompleted) R.drawable.ic_widget_check_circle
+                                                else R.drawable.ic_widget_circle
+                                            ),
+                                            contentDescription = if (task.isCompleted) "标记未完成" else "完成",
+                                            colorFilter = ColorFilter.tint(if (task.isCompleted) textSecondary else rowAccent),
                                             modifier = GlanceModifier.size(19.dp)
                                         )
                                     }
@@ -347,16 +458,17 @@ class MyDayWidget : GlanceAppWidget() {
                                             text = task.title,
                                             maxLines = 1,
                                             style = TextStyle(
-                                                fontSize = 14.sp,
-                                                color = textPrimary
+                                                fontSize = titleSp,
+                                                color = if (task.isCompleted) textSecondary else textPrimary,
+                                                textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
                                             )
                                         )
-                                        if (!task.dueTime.isNullOrBlank()) {
+                                        if (showDetails && detailParts.isNotEmpty()) {
                                             Text(
-                                                text = "${task.dueDate?.takeLast(5) ?: ""} ${task.dueTime}".trim(),
+                                                text = detailParts.joinToString(" · "),
                                                 maxLines = 1,
                                                 style = TextStyle(
-                                                    fontSize = 11.sp,
+                                                    fontSize = detailSp,
                                                     color = textSecondary
                                                 )
                                             )
@@ -378,7 +490,7 @@ class MyDayWidget : GlanceAppWidget() {
                                                 else R.drawable.ic_widget_star_outline
                                             ),
                                             contentDescription = "重要",
-                                            colorFilter = ColorFilter.tint(rowAccent),
+                                            colorFilter = ColorFilter.tint(if (task.isCompleted) textSecondary else rowAccent),
                                             modifier = GlanceModifier.size(18.dp)
                                         )
                                     }
@@ -416,24 +528,27 @@ class CompleteTaskWidgetAction : ActionCallback {
         val taskId = parameters[TASK_ID_KEY] ?: return
         val db = LocalDatabase.get(context)
         val task = db.taskDao().getById(taskId) ?: return
-        val updated = task.copy(isCompleted = true, syncStatus = "PENDING_PUSH")
+        val nextCompleted = !task.isCompleted
+        val updated = task.copy(isCompleted = nextCompleted, syncStatus = "PENDING_PUSH")
         db.taskDao().upsert(updated)
-        AlarmScheduler.cancelReminder(context, taskId)
+        if (nextCompleted) {
+            AlarmScheduler.cancelReminder(context, taskId)
+        }
         MyDayWidget.refreshAll(context)
 
         val prefs = ServerPrefs(context)
         val token = runCatching { prefs.token.first() }.getOrNull()
         val serverUrl = runCatching { prefs.serverUrl.first() }.getOrNull()
         if (!token.isNullOrBlank() && !serverUrl.isNullOrBlank()) {
-            runCatching { CloudToDoApi.toggleComplete(serverUrl, token, taskId, true) }
+            runCatching { CloudToDoApi.toggleComplete(serverUrl, token, taskId, nextCompleted) }
                 .onSuccess { spawned ->
                     if (spawned) SyncManager.syncAll(context, serverUrl, token)
                 }
                 .onFailure {
-                    SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", taskId, JSONObject().put("completed", true))
+                    SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", taskId, JSONObject().put("completed", nextCompleted))
                 }
         } else {
-            SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", taskId, JSONObject().put("completed", true))
+            SyncManager.enqueueOp(db, "TOGGLE_COMPLETE", taskId, JSONObject().put("completed", nextCompleted))
         }
     }
 }
