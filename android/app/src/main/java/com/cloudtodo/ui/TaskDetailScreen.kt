@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -51,12 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +95,7 @@ fun TaskDetailScreen(
     var titleText by remember(task.id, task.title) { mutableStateOf(task.title) }
     var noteText by remember(task.id, task.note) { mutableStateOf(task.note) }
     var newStepText by remember { mutableStateOf("") }
+    var isStepFocused by remember { mutableStateOf(false) }
     var showRecurrenceDialog by remember { mutableStateOf(false) }
     var showListDialog by remember { mutableStateOf(false) }
     var showRemindDialog by remember { mutableStateOf(false) }
@@ -103,6 +109,13 @@ fun TaskDetailScreen(
         }
     }
 
+    fun submitStep() {
+        val trimmed = newStepText.trim()
+        if (trimmed.isEmpty()) return
+        onAddStep(task, trimmed)
+        newStepText = ""
+    }
+
     BackHandler {
         commitFields()
         onBack()
@@ -114,6 +127,7 @@ fun TaskDetailScreen(
             .background(AppColors.ListCanvas)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
     ) {
         // Top bar
         Row(
@@ -159,6 +173,9 @@ fun TaskDetailScreen(
                         BasicTextField(
                             value = titleText,
                             onValueChange = { titleText = it },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { commitFields() }),
                             cursorBrush = SolidColor(AppColors.AccentBlue),
                             textStyle = TextStyle(
                                 fontSize = 20.sp,
@@ -222,16 +239,23 @@ fun TaskDetailScreen(
                         BasicTextField(
                             value = newStepText,
                             onValueChange = { newStepText = it },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitStep() }),
                             cursorBrush = SolidColor(AppColors.AccentBlue),
                             textStyle = TextStyle(fontSize = 15.sp, color = AppColors.TextPrimary),
                             decorationBox = { inner ->
-                                if (newStepText.isEmpty()) Text("添加步骤", color = AppColors.AccentBlue, fontSize = 15.sp)
+                                if (newStepText.isEmpty() && !isStepFocused) {
+                                    Text("添加步骤", color = AppColors.TextMuted, fontSize = 15.sp)
+                                }
                                 inner()
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isStepFocused = it.isFocused }
                         )
                         if (newStepText.isNotBlank()) {
-                            TextButton(onClick = { onAddStep(task, newStepText.trim()); newStepText = "" }) {
+                            TextButton(onClick = { submitStep() }) {
                                 Text("添加", color = AppColors.AccentBlue, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -306,7 +330,7 @@ fun TaskDetailScreen(
             // Block 3: 归属清单
             Surface(
                 color = AppColors.Surface,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
             ) {
                 DarkSettingRow(
@@ -323,7 +347,7 @@ fun TaskDetailScreen(
             // Block 4: 备注
             Surface(
                 color = AppColors.Surface,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

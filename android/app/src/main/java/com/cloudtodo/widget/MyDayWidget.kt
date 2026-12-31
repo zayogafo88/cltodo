@@ -1,11 +1,16 @@
 package com.cloudtodo.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
@@ -59,12 +64,46 @@ import java.time.LocalDate
 
 private val TASK_ID_KEY = ActionParameters.Key<String>("task_id")
 private val REFRESH_NONCE_KEY = longPreferencesKey("widget_refresh_nonce")
+private val WIDGET_SCOPE_KEY = stringPreferencesKey("widget_scope_v2")
 
 class MyDayWidget : GlanceAppWidget() {
 
     override val stateDefinition = PreferencesGlanceStateDefinition
 
     companion object {
+        /**
+         * Updates the selected list scope for either a specific widget instance (when picked
+         * directly on the home screen) or all active widgets (when picked in App Settings),
+         * then forces an immediate Glance re-render.
+         */
+        suspend fun setScope(context: Context, scopeKey: String, appWidgetId: Int? = null) {
+            withContext(Dispatchers.IO) {
+                runCatching { ServerPrefs(context).saveWidgetScope(scopeKey) }
+                runCatching {
+                    val manager = GlanceAppWidgetManager(context)
+                    val targetIds = if (appWidgetId != null && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        listOfNotNull(runCatching { manager.getGlanceIdBy(appWidgetId) }.getOrNull())
+                            .ifEmpty { manager.getGlanceIds(MyDayWidget::class.java) }
+                    } else {
+                        manager.getGlanceIds(MyDayWidget::class.java)
+                    }
+                    val widget = MyDayWidget()
+                    val nonce = System.currentTimeMillis()
+                    for (gid in targetIds) {
+                        runCatching {
+                            updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
+                                prefs.toMutablePreferences().apply {
+                                    this[WIDGET_SCOPE_KEY] = scopeKey
+                                    this[REFRESH_NONCE_KEY] = nonce
+                                }
+                            }
+                            widget.update(context, gid)
+                        }
+                    }
+                }
+            }
+        }
+
         /**
          * Forces every active CloudToDo widget instance on the launcher to re-render immediately
          * by bumping its Glance state nonce before invoking update().
@@ -92,76 +131,95 @@ class MyDayWidget : GlanceAppWidget() {
     }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val today = LocalDate.now().toString()
-        val prefs = ServerPrefs(context)
-        val rawScope = runCatching { prefs.widgetScope.first() }.getOrDefault("myday")
         val db = LocalDatabase.get(context)
-        val lists = db.listDao().getAllSnapshot()
-        val taskDao = db.taskDao()
+        val prefs = ServerPrefs(context)
+        val appWidgetId = runCatching {
+            GlanceAppWidgetManager(context).getAppWidgetId(id)
+        }.getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
 
-        val selectedList = if (rawScope.startsWith("list:")) {
-            val targetId = rawScope.removePrefix("list:")
-            lists.find { it.id == targetId }
-        } else null
+        val initialScope = runCatching { prefs.widgetScope.first() }.getOrDefault("myday")
+        val initialLists = runCatching { db.listDao().getAllSnapshot() }.getOrDefault(emptyList())
+        val initialTasks = runCatching { db.taskDao().getAllPendingSnapshot() }.getOrDefault(emptyList())
 
-        val effectiveScope = when {
-            rawScope == "myday" || rawScope == "important" || rawScope == "planned" || rawScope == "all" -> rawScope
-            selectedList != null -> rawScope
-            else -> "myday"
-        }
-
-        val tasks = when {
-            effectiveScope == "myday" -> taskDao.getMyDaySnapshot(today)
-            effectiveScope == "important" -> taskDao.getImportantSnapshot()
-            effectiveScope == "planned" -> taskDao.getPlannedSnapshot()
-            effectiveScope == "all" -> taskDao.getAllPendingSnapshot()
-            selectedList != null -> taskDao.getListSnapshot(selectedList.id)
-            else -> taskDao.getMyDaySnapshot(today)
-        }
-
-        val headerTitle = when {
-            effectiveScope == "myday" -> "我的一天 ⌄"
-            effectiveScope == "important" -> "重要 ⌄"
-            effectiveScope == "planned" -> "计划内 ⌄"
-            effectiveScope == "all" -> "全部待办 ⌄"
-            selectedList != null -> "${selectedList.name} ⌄"
-            else -> "我的一天 ⌄"
-        }
-
-        val themePreset = when {
-            effectiveScope == "important" -> CloudThemes.byKey("theme-rose")
-            effectiveScope == "planned" -> CloudThemes.byKey("theme-teal")
-            selectedList != null -> CloudThemes.byKey(selectedList.themeGradient)
-            else -> CloudThemes.byKey("theme-forest")
-        }
-
-        // Adaptive Day/Night colors matching the user's Microsoft To Do widget screenshot
+        // Adaptive Day/Night colors matching Microsoft To Do desktop widget
         val cardBg = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1D2024))
         val textPrimary = ColorProvider(day = Color(0xFF111827), night = Color(0xFFE5E7EB))
         val textSecondary = ColorProvider(day = Color(0xFF6B7280), night = Color(0xFF9CA3AF))
         val iconTint = ColorProvider(day = Color(0xFF374151), night = Color(0xFFE5E7EB))
         val dividerColor = ColorProvider(day = Color(0xFFE5E7EB), night = Color(0xFF2B2F36))
-        val rowAccent = ColorProvider(day = themePreset.lightAccent, night = themePreset.darkAccent)
-
-        val openListIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("widget_action", "open_scope")
-            putExtra("widget_scope", effectiveScope)
-        }
-        val quickAddIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("widget_action", "quick_add_scope")
-            putExtra("widget_scope", effectiveScope)
-        }
-        val pickWidgetListIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("widget_action", "pick_widget_list")
-        }
 
         provideContent {
-            // Read state nonce so Compose/Glance always invalidates on refreshAll()
+            // Read live Glance state & live Room Flows INSIDE provideContent so switching lists
+            // or completing/editing tasks updates the home-screen widget immediately!
             @Suppress("UNUSED_VARIABLE")
             val nonce = currentState(REFRESH_NONCE_KEY) ?: 0L
+            val rawScope = currentState(WIDGET_SCOPE_KEY) ?: initialScope
+            val lists by db.listDao().observeLists().collectAsState(initial = initialLists)
+            val allTasks by db.taskDao().observeAll().collectAsState(initial = initialTasks)
+
+            val today = LocalDate.now().toString()
+            val selectedList = if (rawScope.startsWith("list:")) {
+                val targetId = rawScope.removePrefix("list:")
+                lists.find { it.id == targetId }
+            } else null
+
+            val effectiveScope = when {
+                rawScope == "myday" || rawScope == "important" || rawScope == "planned" || rawScope == "all" -> rawScope
+                selectedList != null -> rawScope
+                else -> "myday"
+            }
+
+            val pendingTasks = allTasks.filter { !it.isCompleted }
+            val tasks = when {
+                effectiveScope == "myday" -> pendingTasks.filter { it.myDayDate == today }
+                effectiveScope == "important" -> pendingTasks.filter { it.isImportant }
+                effectiveScope == "planned" -> pendingTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
+                effectiveScope == "all" -> pendingTasks
+                selectedList != null -> pendingTasks.filter { it.listId == selectedList.id }
+                else -> pendingTasks.filter { it.myDayDate == today }
+            }
+
+            val headerTitle = when {
+                effectiveScope == "myday" -> "我的一天 ⌄"
+                effectiveScope == "important" -> "重要 ⌄"
+                effectiveScope == "planned" -> "计划内 ⌄"
+                effectiveScope == "all" -> "全部待办 ⌄"
+                selectedList != null -> "${selectedList.name} ⌄"
+                else -> "我的一天 ⌄"
+            }
+
+            val themePreset = when {
+                effectiveScope == "important" -> CloudThemes.byKey("theme-rose")
+                effectiveScope == "planned" -> CloudThemes.byKey("theme-teal")
+                selectedList != null -> CloudThemes.byKey(selectedList.themeGradient)
+                else -> CloudThemes.byKey("theme-forest")
+            }
+            val rowAccent = ColorProvider(day = themePreset.lightAccent, night = themePreset.darkAccent)
+
+            // Unique Intent data URIs prevent Android PendingIntent caching stale extras
+            val openListIntent = Intent(context, MainActivity::class.java).apply {
+                data = Uri.parse("cloudtodo://widget/open/$appWidgetId/$effectiveScope")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("widget_action", "open_scope")
+                putExtra("widget_scope", effectiveScope)
+            }
+            val quickAddIntent = Intent(context, MainActivity::class.java).apply {
+                data = Uri.parse("cloudtodo://widget/add/$appWidgetId/$effectiveScope")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("widget_action", "quick_add_scope")
+                putExtra("widget_scope", effectiveScope)
+            }
+            val openDesktopPickerIntent = Intent(context, WidgetListPickerActivity::class.java).apply {
+                data = Uri.parse("cloudtodo://widget/picker/$appWidgetId/$effectiveScope/$nonce")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                putExtra(WidgetListPickerActivity.EXTRA_CURRENT_SCOPE, effectiveScope)
+            }
+            val openSettingsIntent = Intent(context, MainActivity::class.java).apply {
+                data = Uri.parse("cloudtodo://widget/settings/$appWidgetId")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("widget_action", "settings")
+            }
 
             Column(
                 modifier = GlanceModifier
@@ -170,7 +228,7 @@ class MyDayWidget : GlanceAppWidget() {
                     .background(cardBg)
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                // Header row: Brand Check + "<List Name> ⌄" (tap to cycle) | Refresh + Add + Pick List
+                // Header row: Brand Check + "<List Name> ⌄" (pops desktop translucent picker!) | Refresh + Add + Settings
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -195,7 +253,7 @@ class MyDayWidget : GlanceAppWidget() {
                         ),
                         modifier = GlanceModifier
                             .defaultWeight()
-                            .clickable(actionRunCallback<CycleWidgetScopeAction>())
+                            .clickable(actionStartActivity(openDesktopPickerIntent))
                     )
                     Box(
                         modifier = GlanceModifier
@@ -228,12 +286,12 @@ class MyDayWidget : GlanceAppWidget() {
                     Box(
                         modifier = GlanceModifier
                             .size(30.dp)
-                            .clickable(actionStartActivity(pickWidgetListIntent)),
+                            .clickable(actionStartActivity(openSettingsIntent)),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
                             provider = ImageProvider(R.drawable.ic_widget_settings),
-                            contentDescription = "选择清单",
+                            contentDescription = "设置",
                             colorFilter = ColorFilter.tint(iconTint),
                             modifier = GlanceModifier.size(18.dp)
                         )
@@ -248,7 +306,7 @@ class MyDayWidget : GlanceAppWidget() {
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "当前清单暂无待办，点标题切换清单或点 + 新建",
+                            text = "暂无待办，点上方标题切换列表或点 + 添加任务",
                             style = TextStyle(fontSize = 12.sp, color = textSecondary)
                         )
                     }
@@ -350,21 +408,6 @@ class RefreshWidgetAction : ActionCallback {
         } else {
             MyDayWidget.refreshAll(context)
         }
-    }
-}
-
-class CycleWidgetScopeAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val lists = LocalDatabase.get(context).listDao().getAllSnapshot()
-        val scopes = buildList {
-            add("myday")
-            add("important")
-            add("planned")
-            lists.forEach { add("list:${it.id}") }
-            add("all")
-        }
-        ServerPrefs(context).cycleWidgetScope(scopes)
-        MyDayWidget.refreshAll(context)
     }
 }
 

@@ -27,6 +27,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".widget.WidgetListPickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.CloudToDo.WidgetPicker"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize" />
+
         <receiver
             android:name=".notification.ReminderReceiver"
             android:exported="false" />

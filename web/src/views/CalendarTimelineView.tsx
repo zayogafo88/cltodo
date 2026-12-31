@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Star, X } from 'lucide-react';
+import { ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Star, X } from 'lucide-react';
 import { apiFetch } from '../api/client.ts';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
 
@@ -111,7 +111,9 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const rafRef = useRef<number | null>(null);
   const suppressNextClickRef = useRef(false);
 
-  // Create / Edit modal state
+  // Inline bottom Quick Add bar (for fast timeline creation) + Edit modal (for existing tasks)
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const quickTitleInputRef = useRef<HTMLInputElement | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [formTitle, setFormTitle] = useState('');
@@ -126,6 +128,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const [formRecurrence, setFormRecurrence] = useState<RecurrenceRule>('none');
   const [formSteps, setFormSteps] = useState<TaskStep[]>([]);
   const [newStepText, setNewStepText] = useState('');
+
+  useEffect(() => {
+    if (quickAddOpen) {
+      window.setTimeout(() => quickTitleInputRef.current?.focus(), 30);
+    }
+  }, [quickAddOpen]);
 
   const monthKey = `${viewYear}-${pad2(viewMonth + 1)}`;
 
@@ -201,10 +209,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setFormRecurrence('none');
     setFormSteps([]);
     setNewStepText('');
-    setModalOpen(true);
+    setModalOpen(false);
+    setQuickAddOpen(true);
   }
 
   function openEditModal(task: TaskItem) {
+    setQuickAddOpen(false);
     setEditingTask(task);
     setFormTitle(task.title);
     setFormListId(task.list_id);
@@ -288,6 +298,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
         onToast(`已更新「${title}」`);
       } else {
         setModalOpen(false);
+        setQuickAddOpen(false);
         const res = await apiFetch<{ task: TaskItem }>('/api/v1/tasks', {
           method: 'POST',
           body: JSON.stringify({
@@ -420,7 +431,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   // Desktop hover over blank timeline shows live snapped guide line + time bubble
   function handleBlankPointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (activeDragRef.current || modalOpen) return;
+    if (activeDragRef.current || modalOpen || quickAddOpen) return;
     if (e.pointerType !== 'mouse') return;
     const snappedMin = calcSnappedFromClientY(e.clientY);
     setGuideTop((snappedMin / 60) * HOUR_HEIGHT);
@@ -432,9 +443,9 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setGuideTop(null);
   }
 
-  // Mobile touch: long-press blank timeline -> guide line + edge auto-scroll -> release opens create modal
+  // Mobile touch: long-press blank timeline -> guide line + edge auto-scroll -> release opens Quick Add bar
   function handleBlankPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.pointerType === 'mouse' || modalOpen) return;
+    if (e.pointerType === 'mouse' || modalOpen || quickAddOpen) return;
     const startX = e.clientX;
     const startY = e.clientY;
     let activated = false;
@@ -652,14 +663,6 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
             className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold"
           >
             今天
-          </button>
-          <button
-            type="button"
-            onClick={() => openCreateModal(`${pad2(now.getHours())}:00`)}
-            className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700"
-            title="新建日程"
-          >
-            <Plus className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -938,9 +941,147 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
             </div>
           </div>
         </div>
+        {/* Mobile Timeline Circular '+' FAB (matching Android & list view) */}
+        {!quickAddOpen && !modalOpen && (
+          <button
+            type="button"
+            onClick={() => {
+              const nextMins = Math.ceil((now.getHours() * 60 + now.getMinutes()) / snapMinutes) * snapMinutes;
+              openCreateModal(minsToHHmm(nextMins));
+            }}
+            title="新建日程"
+            className="lg:hidden fixed right-5 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-30 w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-2xl flex items-center justify-center transition"
+          >
+            <Plus className="w-7 h-7" />
+          </button>
+        )}
       </div>
 
-      {/* Create / Edit Timeline Task Modal */}
+      {/* Inline Microsoft To Do style Bottom Quick Add Bar (replaces popup modal for timeline creation!) */}
+      {quickAddOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end items-center">
+          <div
+            onClick={() => setQuickAddOpen(false)}
+            className="absolute inset-0 bg-black/35 backdrop-blur-[1px]"
+          />
+          <form
+            onSubmit={submitModal}
+            className="relative z-10 w-full lg:max-w-[640px] lg:mb-5 bg-white rounded-t-2xl lg:rounded-2xl shadow-2xl px-4 pt-3.5 pb-[max(0.95rem,env(safe-area-inset-bottom))] lg:pb-3.5 space-y-2.5 border border-slate-200/80"
+          >
+            <div className="flex items-center gap-2.5 w-full min-w-0">
+              <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />
+              <input
+                ref={quickTitleInputRef}
+                type="text"
+                autoFocus
+                placeholder="添加任务"
+                value={formTitle}
+                onChange={(e) => setFormTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setQuickAddOpen(false);
+                  } else if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
+                className="flex-1 w-0 min-w-0 bg-transparent text-base text-slate-800 placeholder:text-slate-400 focus:placeholder:text-transparent focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setFormImportant((v) => !v)}
+                title={formImportant ? '取消重要' : '标为重要'}
+                className={`p-1.5 rounded-lg transition shrink-0 ${
+                  formImportant ? 'text-amber-500 bg-amber-50' : 'text-slate-400 hover:text-amber-500'
+                }`}
+              >
+                <Star className={`w-4 h-4 ${formImportant ? 'fill-amber-400 text-amber-400' : ''}`} />
+              </button>
+              <button
+                type="submit"
+                disabled={!formTitle.trim()}
+                title="创建任务"
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${
+                  formTitle.trim() ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'
+                }`}
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100">
+              {/* 归属清单 */}
+              <select
+                value={formListId}
+                onChange={(e) => setFormListId(e.target.value)}
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold shrink-0 focus:outline-none"
+              >
+                {lists.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.icon} {l.name}
+                  </option>
+                ))}
+              </select>
+
+              {/* 日期 */}
+              <input
+                type="date"
+                value={formDate}
+                onChange={(e) => {
+                  setFormDate(e.target.value);
+                  if (e.target.value) setSelectedDate(e.target.value);
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-mono shrink-0 focus:outline-none"
+              />
+
+              {/* 时间 / 全天 */}
+              <button
+                type="button"
+                onClick={() => setFormAllDay((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition ${
+                  formAllDay ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                全天
+              </button>
+              {!formAllDay && (
+                <input
+                  type="time"
+                  value={formTime}
+                  onChange={(e) => setFormTime(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-slate-100 text-indigo-700 text-xs font-mono font-semibold shrink-0 focus:outline-none"
+                />
+              )}
+
+              {/* 重复 */}
+              <select
+                value={formRecurrence}
+                onChange={(e) => setFormRecurrence(e.target.value as RecurrenceRule)}
+                className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium shrink-0 focus:outline-none"
+              >
+                {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
+                  <option key={key} value={key}>
+                    {key === 'none' ? '重复' : RECURRENCE_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+
+              {/* 更多设置（可补填子任务和备注） */}
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickAddOpen(false);
+                  setModalOpen(true);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-medium shrink-0"
+              >
+                更多
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Full Edit / Detailed Timeline Task Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <form onSubmit={submitModal} className="w-full max-w-[460px] max-h-[90dvh] overflow-y-auto bg-white rounded-3xl p-4 sm:p-5 shadow-2xl space-y-4">
@@ -1093,16 +1234,16 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                 <div className="flex items-center gap-1.5 pt-0.5 w-full min-w-0">
                   <input
                     type="text"
-                    placeholder="+ 添加子任务步骤..."
+                    placeholder="添加步骤"
                     value={newStepText}
                     onChange={(e) => setNewStepText(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         handleAddStep();
                       }
                     }}
-                    className="flex-1 w-0 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                    className="flex-1 w-0 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs placeholder:text-slate-400 focus:placeholder:text-transparent focus:outline-none focus:border-indigo-400"
                   />
                   <button
                     type="button"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Calendar, Plus, Repeat, Star, Sun, Trash2, X } from 'lucide-react';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TodoList } from '../types.ts';
 
@@ -25,15 +25,39 @@ export function TaskDrawer({
   onToggleStep,
   onDeleteStep,
 }: Props) {
+  const [titleText, setTitleText] = useState(task.title);
+  const [noteText, setNoteText] = useState(task.note || '');
   const [stepText, setStepText] = useState('');
+  const stepInputRef = useRef<HTMLInputElement | null>(null);
   const today = localTodayString();
   const isMyDay = task.my_day_date === today;
+
+  useEffect(() => {
+    setTitleText(task.title);
+    setNoteText(task.note || '');
+  }, [task.id, task.title, task.note]);
+
+  function commitPendingEdits() {
+    const trimmed = titleText.trim();
+    const patch: Partial<TaskItem> = {};
+    if (trimmed && trimmed !== task.title) patch.title = trimmed;
+    if (noteText !== (task.note || '')) patch.note = noteText;
+    if (Object.keys(patch).length > 0) {
+      onUpdate(task.id, patch);
+    }
+  }
+
+  function handleClose() {
+    commitPendingEdits();
+    onClose();
+  }
 
   async function submitStep() {
     const t = stepText.trim();
     if (!t) return;
-    await onAddStep(task.id, t);
     setStepText('');
+    await onAddStep(task.id, t);
+    stepInputRef.current?.focus();
   }
 
   return (
@@ -41,7 +65,7 @@ export function TaskDrawer({
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-500">任务详情</span>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500">
+          <button type="button" onClick={handleClose} className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -49,6 +73,7 @@ export function TaskDrawer({
         <div className="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-3">
           <div className="flex items-start gap-2.5">
             <button
+              type="button"
               onClick={() => onToggleComplete(task.id)}
               className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition ${
                 task.is_completed ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300 hover:border-indigo-500'
@@ -58,15 +83,19 @@ export function TaskDrawer({
             </button>
             <input
               type="text"
-              defaultValue={task.title}
-              key={task.id + task.title}
-              onBlur={(e) => {
-                const v = e.target.value.trim();
-                if (v && v !== task.title) onUpdate(task.id, { title: v });
+              value={titleText}
+              onChange={(e) => setTitleText(e.target.value)}
+              onBlur={commitPendingEdits}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  commitPendingEdits();
+                  e.currentTarget.blur();
+                }
               }}
               className="flex-1 text-sm font-bold text-slate-800 bg-transparent focus:outline-none min-w-0"
             />
-            <button onClick={() => onUpdate(task.id, { is_important: task.is_important ? 0 : 1 })}>
+            <button type="button" onClick={() => onUpdate(task.id, { is_important: task.is_important ? 0 : 1 })}>
               <Star className={`w-5 h-5 ${task.is_important ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
             </button>
           </div>
@@ -78,12 +107,16 @@ export function TaskDrawer({
                   type="checkbox"
                   checked={Boolean(s.is_completed)}
                   onChange={(e) => onToggleStep(s.id, e.target.checked)}
-                  className="accent-indigo-600 w-3.5 h-3.5"
+                  className="accent-indigo-600 w-3.5 h-3.5 shrink-0"
                 />
-                <span className={`flex-1 ${s.is_completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>{s.title}</span>
+                <span className={`flex-1 min-w-0 break-words ${s.is_completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                  {s.title}
+                </span>
                 <button
+                  type="button"
                   onClick={() => onDeleteStep(s.id)}
-                  className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-500 transition"
+                  title="删除步骤"
+                  className="opacity-100 md:opacity-0 md:group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-500 transition shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -91,14 +124,25 @@ export function TaskDrawer({
             ))}
             <div className="flex items-center gap-1.5 pt-1 w-full min-w-0">
               <input
+                ref={stepInputRef}
                 type="text"
-                placeholder="+ 添加子任务步骤"
+                placeholder="添加步骤"
                 value={stepText}
                 onChange={(e) => setStepText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && submitStep()}
-                className="flex-1 w-0 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    submitStep();
+                  }
+                }}
+                className="flex-1 w-0 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs placeholder:text-slate-400 focus:placeholder:text-transparent focus:outline-none focus:border-indigo-400"
               />
-              <button onClick={submitStep} className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 shrink-0">
+              <button
+                type="button"
+                onClick={submitStep}
+                title="添加步骤"
+                className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 shrink-0"
+              >
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -106,6 +150,7 @@ export function TaskDrawer({
         </div>
 
         <button
+          type="button"
           onClick={() => onUpdate(task.id, { my_day_date: isMyDay ? null : today })}
           className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs font-semibold flex items-center justify-between transition ${
             isMyDay ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600'
@@ -170,11 +215,9 @@ export function TaskDrawer({
           <div className="text-xs font-semibold text-slate-500">备注</div>
           <textarea
             rows={4}
-            defaultValue={task.note}
-            key={task.id + '-note'}
-            onBlur={(e) => {
-              if (e.target.value !== task.note) onUpdate(task.id, { note: e.target.value });
-            }}
+            value={noteText}
+            onChange={(e) => setNoteText(e.target.value)}
+            onBlur={commitPendingEdits}
             placeholder="添加任务备注..."
             className="w-full text-xs text-slate-700 bg-transparent focus:outline-none resize-none"
           />
@@ -183,7 +226,7 @@ export function TaskDrawer({
 
       <div className="pt-3 mt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-400">
         <span>添加者：@{task.creator_username || 'me'}</span>
-        <button onClick={() => onDelete(task.id)} className="text-rose-500 hover:text-rose-600 font-semibold flex items-center gap-1">
+        <button type="button" onClick={() => onDelete(task.id)} className="text-rose-500 hover:text-rose-600 font-semibold flex items-center gap-1">
           <Trash2 className="w-3.5 h-3.5" /> 删除
         </button>
       </div>

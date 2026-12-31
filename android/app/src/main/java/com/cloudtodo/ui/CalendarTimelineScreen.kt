@@ -1,11 +1,14 @@
 package com.cloudtodo.ui
 
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -25,11 +29,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,21 +67,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle as ComposeTextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cloudtodo.data.ListEntity
 import com.cloudtodo.data.TaskEntity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.time.LocalDate
 import java.time.LocalTime
@@ -126,22 +150,78 @@ private fun formatMinutesHHmm(totalMins: Int): String {
 @Composable
 fun CalendarTimelineScreen(
     tasks: List<TaskEntity>,
+    lists: List<ListEntity>,
+    defaultListId: String?,
     listNameById: Map<String, String>,
     undoLabel: String? = null,
     onUndoReschedule: () -> Unit = {},
     onBack: () -> Unit,
     onOpenTask: (TaskEntity) -> Unit,
     onToggleComplete: (TaskEntity) -> Unit,
-    onAddTimedTask: (date: String, time: String) -> Unit,
+    onCreateTimedTask: (title: String, listId: String, date: String, time: String?, recurrence: String) -> Unit,
     onRescheduleTask: (task: TaskEntity, newTime: String) -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val today = remember { LocalDate.now() }
     var selectedDate by remember { mutableStateOf(today) }
     var snapMinutes by remember { mutableIntStateOf(15) }
     val scrollState = rememberScrollState()
+
+    val resolvedDefaultListId = remember(defaultListId, lists) {
+        defaultListId?.takeIf { id -> lists.any { it.id == id } }
+            ?: lists.find { it.isDefault }?.id
+            ?: lists.firstOrNull()?.id
+            ?: ""
+    }
+
+    // Inline Microsoft To Do style keyboard-hugging Quick Add bar (replaces AlertDialog!)
+    var addBarOpen by remember { mutableStateOf(false) }
+    var newTitle by remember { mutableStateOf("") }
+    var newDate by remember { mutableStateOf(today.toString()) }
+    var newTime by remember { mutableStateOf<String?>("09:00") }
+    var newListId by remember(resolvedDefaultListId) { mutableStateOf(resolvedDefaultListId) }
+    var newRecurrence by remember { mutableStateOf("none") }
+    var showListMenu by remember { mutableStateOf(false) }
+    var showTimeMenu by remember { mutableStateOf(false) }
+    var showRepeatMenu by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+
+    BackHandler(enabled = addBarOpen) {
+        keyboardController?.hide()
+        addBarOpen = false
+    }
+
+    LaunchedEffect(addBarOpen) {
+        if (addBarOpen) {
+            delay(60)
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    fun openQuickAdd(dateStr: String, timeStr: String?) {
+        newTitle = ""
+        newDate = dateStr
+        newTime = timeStr
+        if (newListId.isBlank() || lists.none { it.id == newListId }) {
+            newListId = resolvedDefaultListId
+        }
+        newRecurrence = "none"
+        addBarOpen = true
+    }
+
+    fun submitQuickAdd() {
+        val trimmed = newTitle.trim()
+        val targetList = newListId.ifBlank { resolvedDefaultListId }
+        if (trimmed.isEmpty() || targetList.isBlank()) return
+        onCreateTimedTask(trimmed, targetList, newDate, newTime, newRecurrence)
+        newTitle = ""
+        keyboardController?.hide()
+        addBarOpen = false
+    }
 
     val selectedKey = selectedDate.toString()
     val dayTasks = remember(tasks, selectedKey) { tasks.filter { it.dueDate == selectedKey } }
@@ -233,7 +313,7 @@ fun CalendarTimelineScreen(
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
+            // Top bar (tap month to jump to any date via DatePickerDialog)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -241,13 +321,25 @@ fun CalendarTimelineScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = AppColors.AccentBlue)
                 }
-                Text(
-                    text = "${selectedDate.year}年${selectedDate.monthValue}月",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            DatePickerDialog(context, { _, y, mZero, d ->
+                                selectedDate = LocalDate.of(y, mZero + 1, d)
+                            }, selectedDate.year, selectedDate.monthValue - 1, selectedDate.dayOfMonth).show()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${selectedDate.year}年${selectedDate.monthValue}月 ▾",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.TextPrimary
+                    )
+                }
                 Surface(shape = RoundedCornerShape(999.dp), color = AppColors.Surface, onClick = { selectedDate = today }) {
                     Text(
                         "今天",
@@ -282,53 +374,70 @@ fun CalendarTimelineScreen(
                 }
             }
 
-            // 7-day strip
+            // 7-day strip with prev/next week navigation
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                weekDays.forEach { d ->
-                    val isSelected = d == selectedDate
-                    val isToday = d == today
-                    val count = tasks.count { !it.isCompleted && it.dueDate == d.toString() }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedDate = d }.padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.SIMPLIFIED_CHINESE), fontSize = 11.sp, color = AppColors.TextMuted)
-                        Spacer(Modifier.height(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        isSelected -> AppColors.AccentBlue
-                                        isToday -> AppColors.Surface
-                                        else -> Color.Transparent
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = { selectedDate = selectedDate.minusWeeks(1) },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Outlined.ChevronLeft, contentDescription = "上一周", tint = AppColors.TextSecondary, modifier = Modifier.size(20.dp))
+                }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceAround
+                ) {
+                    weekDays.forEach { d ->
+                        val isSelected = d == selectedDate
+                        val isToday = d == today
+                        val count = tasks.count { !it.isCompleted && it.dueDate == d.toString() }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedDate = d }.padding(horizontal = 4.dp, vertical = 4.dp)
                         ) {
+                            Text(d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.SIMPLIFIED_CHINESE), fontSize = 11.sp, color = AppColors.TextMuted)
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isSelected -> AppColors.AccentBlue
+                                            isToday -> AppColors.Surface
+                                            else -> Color.Transparent
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${d.dayOfMonth}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        isSelected -> AppColors.OnAccent
+                                        isToday -> AppColors.AccentBlue
+                                        else -> AppColors.TextPrimary
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "${d.dayOfMonth}",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = when {
-                                    isSelected -> AppColors.OnAccent
-                                    isToday -> AppColors.AccentBlue
-                                    else -> AppColors.TextPrimary
-                                }
+                                text = if (count > 0) "$count" else "",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) AppColors.AccentBlue else AppColors.AccentRose
                             )
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (count > 0) "$count" else "",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) AppColors.AccentBlue else AppColors.AccentRose
-                        )
                     }
+                }
+                IconButton(
+                    onClick = { selectedDate = selectedDate.plusWeeks(1) },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = "下一周", tint = AppColors.TextSecondary, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -416,7 +525,7 @@ fun CalendarTimelineScreen(
                                 edgeScrollDir = 0
                                 when (finishedMode) {
                                     TimelineDragMode.CreateBlank -> {
-                                        onAddTimedTask(latestSelectedKey, finalTime)
+                                        openQuickAdd(latestSelectedKey, finalTime)
                                     }
                                     is TimelineDragMode.MoveTask -> {
                                         if (finishedMode.task.dueTime != finalTime) {
@@ -669,13 +778,210 @@ fun CalendarTimelineScreen(
             }
         }
 
-        if (dragMode == null) {
+        // Dismiss scrim + keyboard-hugging Quick Add bar (matching ListDetailScreen + button)
+        if (addBarOpen) {
+            val activeList = lists.find { it.id == newListId } ?: lists.find { it.isDefault } ?: lists.firstOrNull()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (AppColors.IsDark) 0.35f else 0.18f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        keyboardController?.hide()
+                        addBarOpen = false
+                    }
+            )
+            Surface(
+                color = AppColors.SurfaceElevated,
+                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                shadowElevation = if (AppColors.IsDark) 0.dp else 10.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .imePadding()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .border(1.5.dp, AppColors.TextMuted, CircleShape)
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        BasicTextField(
+                            value = newTitle,
+                            onValueChange = { newTitle = it },
+                            textStyle = ComposeTextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                            cursorBrush = SolidColor(AppColors.AccentBlue),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitQuickAdd() }),
+                            decorationBox = { inner ->
+                                if (newTitle.isEmpty()) Text("添加任务", color = AppColors.TextMuted, fontSize = 16.sp)
+                                inner()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (newTitle.isNotBlank()) AppColors.AccentBlue else AppColors.Divider,
+                            onClick = { submitQuickAdd() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.ArrowUpward,
+                                    contentDescription = "添加",
+                                    tint = if (newTitle.isNotBlank()) AppColors.OnAccent else AppColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 归属清单 Dropdown
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showListMenu = true }.padding(vertical = 4.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.List, null, tint = AppColors.AccentBlue, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(5.dp))
+                                Text(
+                                    text = activeList?.let { "${it.icon} ${it.name}" } ?: "任务",
+                                    fontSize = 13.sp,
+                                    color = AppColors.AccentBlue,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showListMenu,
+                                onDismissRequest = { showListMenu = false },
+                                modifier = Modifier.background(AppColors.Dialog)
+                            ) {
+                                lists.forEach { l ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "${l.icon} ${l.name}",
+                                                color = if (l.id == newListId) AppColors.AccentBlue else AppColors.TextPrimary,
+                                                fontWeight = if (l.id == newListId) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = { newListId = l.id; showListMenu = false }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 时间 / 全天 Dropdown
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showTimeMenu = true }.padding(vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Notifications, null, tint = if (newTime != null) AppColors.AccentBlue else AppColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(5.dp))
+                                Text(
+                                    text = newTime ?: "全天",
+                                    fontSize = 13.sp,
+                                    color = if (newTime != null) AppColors.AccentBlue else AppColors.TextSecondary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showTimeMenu,
+                                onDismissRequest = { showTimeMenu = false },
+                                modifier = Modifier.background(AppColors.Dialog)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("选择精确时间", color = AppColors.AccentBlue) },
+                                    onClick = {
+                                        showTimeMenu = false
+                                        val initH = newTime?.substringBefore(":")?.toIntOrNull() ?: now.hour
+                                        val initM = newTime?.substringAfter(":")?.toIntOrNull() ?: now.minute
+                                        TimePickerDialog(context, { _, h, min ->
+                                            newTime = String.format(Locale.US, "%02d:%02d", h, min)
+                                        }, initH, initM, true).show()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("设为全天任务", color = AppColors.TextPrimary) },
+                                    onClick = { newTime = null; showTimeMenu = false }
+                                )
+                            }
+                        }
+
+                        // 日期选择器
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable {
+                                val parsed = runCatching { LocalDate.parse(newDate) }.getOrNull() ?: selectedDate
+                                DatePickerDialog(context, { _, y, mZero, d ->
+                                    val picked = LocalDate.of(y, mZero + 1, d)
+                                    newDate = picked.toString()
+                                    selectedDate = picked
+                                }, parsed.year, parsed.monthValue - 1, parsed.dayOfMonth).show()
+                            }.padding(vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Outlined.CalendarMonth, null, tint = AppColors.AccentBlue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(5.dp))
+                            Text(
+                                text = newDate.removePrefix("${today.year}-"),
+                                fontSize = 13.sp,
+                                color = AppColors.AccentBlue
+                            )
+                        }
+
+                        // 重复 Dropdown
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showRepeatMenu = true }.padding(vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Repeat, null, tint = if (newRecurrence != "none") AppColors.AccentBlue else AppColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(5.dp))
+                                Text(
+                                    text = if (newRecurrence != "none") (CloudThemes.recurrenceLabels[newRecurrence] ?: "重复") else "重复",
+                                    fontSize = 13.sp,
+                                    color = if (newRecurrence != "none") AppColors.AccentBlue else AppColors.TextSecondary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showRepeatMenu,
+                                onDismissRequest = { showRepeatMenu = false },
+                                modifier = Modifier.background(AppColors.Dialog)
+                            ) {
+                                CloudThemes.recurrenceLabels.forEach { (key, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label, color = AppColors.TextPrimary) },
+                                        onClick = { newRecurrence = key; showRepeatMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (dragMode == null && !addBarOpen) {
             FloatingActionButton(
                 onClick = {
-                    TimePickerDialog(context, { _, h, m ->
-                        val snappedM = (m / snapMinutes) * snapMinutes
-                        onAddTimedTask(selectedKey, String.format(Locale.US, "%02d:%02d", h, snappedM))
-                    }, now.hour, now.minute, true).show()
+                    val nextMins = (((now.hour * 60 + now.minute) + snapMinutes - 1) / snapMinutes) * snapMinutes
+                    openQuickAdd(selectedKey, formatMinutesHHmm(nextMins))
                 },
                 shape = CircleShape,
                 containerColor = AppColors.AccentBlue,

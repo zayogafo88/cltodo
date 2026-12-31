@@ -2,12 +2,14 @@ package com.cloudtodo.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -75,12 +79,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.TaskEntity
+import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle as JavaTextStyle
@@ -122,6 +129,7 @@ fun ListDetailScreen(
     val tomorrow = remember { today.plusDays(1) }
     val nextMonday = remember { today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)) }
     val haptic = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var showCompleted by remember { mutableStateOf(true) }
     var confirmClearCompleted by remember { mutableStateOf(false) }
@@ -139,9 +147,16 @@ fun ListDetailScreen(
     var showRepeatMenu by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
+    BackHandler(enabled = addBarOpen) {
+        keyboardController?.hide()
+        addBarOpen = false
+    }
+
     LaunchedEffect(addBarOpen) {
         if (addBarOpen) {
+            delay(60)
             runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
         }
     }
 
@@ -359,176 +374,207 @@ fun ListDetailScreen(
                 }
                 item { Spacer(Modifier.height(76.dp)) }
             }
+        }
 
-            // Keyboard-hugging inline Quick Add bar
-            if (addBarOpen) {
-                Surface(
-                    color = AppColors.SurfaceElevated,
-                    shadowElevation = if (AppColors.IsDark) 0.dp else 6.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .border(1.5.dp, AppColors.TextMuted, CircleShape)
-                            )
-                            Spacer(Modifier.size(12.dp))
-                            BasicTextField(
-                                value = newTitle,
-                                onValueChange = { newTitle = it },
-                                textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
-                                cursorBrush = SolidColor(accent),
-                                singleLine = true,
-                                decorationBox = { inner ->
-                                    if (newTitle.isEmpty()) Text("添加任务", color = AppColors.TextMuted, fontSize = 16.sp)
-                                    inner()
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(focusRequester)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (newTitle.isNotBlank()) accent else AppColors.Divider,
-                                onClick = { submitNewTask() },
-                                modifier = Modifier.size(32.dp)
+        // Dismiss scrim + keyboard-hugging inline Quick Add bar (matching Microsoft To Do)
+        if (addBarOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (AppColors.IsDark) 0.35f else 0.18f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        keyboardController?.hide()
+                        addBarOpen = false
+                    }
+            )
+            Surface(
+                color = AppColors.SurfaceElevated,
+                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                shadowElevation = if (AppColors.IsDark) 0.dp else 10.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .border(1.5.dp, AppColors.TextMuted, CircleShape)
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        BasicTextField(
+                            value = newTitle,
+                            onValueChange = { newTitle = it },
+                            textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                            cursorBrush = SolidColor(accent),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitNewTask() }),
+                            decorationBox = { inner ->
+                                if (newTitle.isEmpty()) Text("添加任务", color = AppColors.TextMuted, fontSize = 16.sp)
+                                inner()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (newTitle.isNotBlank()) accent else AppColors.Divider,
+                            onClick = { submitNewTask() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.ArrowUpward,
+                                    contentDescription = "添加",
+                                    tint = if (newTitle.isNotBlank()) AppColors.OnAccent else AppColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 截止日期 Dropdown
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showDueMenu = true }.padding(vertical = 4.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.ArrowUpward,
-                                        contentDescription = "添加",
-                                        tint = if (newTitle.isNotBlank()) AppColors.OnAccent else AppColors.TextMuted,
-                                        modifier = Modifier.size(18.dp)
+                                Icon(Icons.Outlined.CalendarMonth, null, tint = if (newDueDate != null) accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    text = newDueDate ?: "设置截止日期",
+                                    fontSize = 13.sp,
+                                    color = if (newDueDate != null) accent else AppColors.TextSecondary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showDueMenu,
+                                onDismissRequest = { showDueMenu = false },
+                                modifier = Modifier.background(AppColors.Dialog)
+                            ) {
+                                val todayDow = today.dayOfWeek.getDisplayName(JavaTextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
+                                val tmrDow = tomorrow.dayOfWeek.getDisplayName(JavaTextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
+                                DropdownMenuItem(text = { Text("今天 ($todayDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = today.toString(); showDueMenu = false })
+                                DropdownMenuItem(text = { Text("明天 ($tmrDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = tomorrow.toString(); showDueMenu = false })
+                                DropdownMenuItem(text = { Text("下周 (星期一)", color = AppColors.TextPrimary) }, onClick = { newDueDate = nextMonday.toString(); showDueMenu = false })
+                                DropdownMenuItem(text = { Text("选择日期", color = AppColors.TextPrimary) }, onClick = {
+                                    showDueMenu = false
+                                    DatePickerDialog(context, { _, y, mZero, d ->
+                                        newDueDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
+                                    }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                })
+                                if (newDueDate != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("清除截止日期", color = AppColors.Danger) },
+                                        onClick = { newDueDate = null; newDueTime = null; showDueMenu = false }
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // 截止日期 Dropdown
-                            Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { showDueMenu = true }.padding(vertical = 4.dp)
-                                ) {
-                                    Icon(Icons.Outlined.CalendarMonth, null, tint = if (newDueDate != null) accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(
-                                        text = newDueDate ?: "设置截止日期",
-                                        fontSize = 13.sp,
-                                        color = if (newDueDate != null) accent else AppColors.TextSecondary
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showDueMenu,
-                                    onDismissRequest = { showDueMenu = false },
-                                    modifier = Modifier.background(AppColors.Dialog)
-                                ) {
-                                    val todayDow = today.dayOfWeek.getDisplayName(JavaTextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
-                                    val tmrDow = tomorrow.dayOfWeek.getDisplayName(JavaTextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
-                                    DropdownMenuItem(text = { Text("今天 ($todayDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = today.toString(); showDueMenu = false })
-                                    DropdownMenuItem(text = { Text("明天 ($tmrDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = tomorrow.toString(); showDueMenu = false })
-                                    DropdownMenuItem(text = { Text("下周 (星期一)", color = AppColors.TextPrimary) }, onClick = { newDueDate = nextMonday.toString(); showDueMenu = false })
-                                    DropdownMenuItem(text = { Text("选择日期", color = AppColors.TextPrimary) }, onClick = {
-                                        showDueMenu = false
-                                        DatePickerDialog(context, { _, y, mZero, d ->
-                                            newDueDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                        }, today.year, today.monthValue - 1, today.dayOfMonth).show()
-                                    })
-                                }
+                        // 提醒我 Dropdown
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showRemindMenu = true }.padding(vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Notifications, null, tint = if (newDueTime != null) accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    text = newDueTime ?: "提醒我",
+                                    fontSize = 13.sp,
+                                    color = if (newDueTime != null) accent else AppColors.TextSecondary
+                                )
                             }
-
-                            // 提醒我 Dropdown
-                            Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { showRemindMenu = true }.padding(vertical = 4.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Notifications, null, tint = if (newDueTime != null) accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(
-                                        text = newDueTime ?: "提醒我",
-                                        fontSize = 13.sp,
-                                        color = if (newDueTime != null) accent else AppColors.TextSecondary
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showRemindMenu,
-                                    onDismissRequest = { showRemindMenu = false },
-                                    modifier = Modifier.background(AppColors.Dialog)
-                                ) {
-                                    val nowTime = java.time.LocalTime.now()
-                                    val oneHourLater = nowTime.plusHours(1)
-                                    val oneHourDate = if (oneHourLater.isBefore(nowTime)) tomorrow.toString() else today.toString()
-                                    val oneHourStr = String.format(Locale.US, "%02d:%02d", oneHourLater.hour, oneHourLater.minute)
-                                    DropdownMenuItem(
-                                        text = { Text("1 小时后 ($oneHourStr)", color = AppColors.TextPrimary) },
-                                        onClick = { newDueDate = oneHourDate; newDueTime = oneHourStr; showRemindMenu = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("今日晚些时候 (22:00)", color = AppColors.TextPrimary) },
-                                        onClick = {
-                                            newDueDate = if (nowTime.hour >= 22) tomorrow.toString() else today.toString()
-                                            newDueTime = "22:00"
-                                            showRemindMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("明天 (09:00)", color = AppColors.TextPrimary) },
-                                        onClick = { newDueDate = tomorrow.toString(); newDueTime = "09:00"; showRemindMenu = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("下周 (周一 09:00)", color = AppColors.TextPrimary) },
-                                        onClick = { newDueDate = nextMonday.toString(); newDueTime = "09:00"; showRemindMenu = false }
-                                    )
-                                    DropdownMenuItem(text = { Text("选择日期和时间", color = AppColors.AccentBlue) }, onClick = {
+                            DropdownMenu(
+                                expanded = showRemindMenu,
+                                onDismissRequest = { showRemindMenu = false },
+                                modifier = Modifier.background(AppColors.Dialog)
+                            ) {
+                                val nowTime = java.time.LocalTime.now()
+                                val oneHourLater = nowTime.plusHours(1)
+                                val oneHourDate = if (oneHourLater.isBefore(nowTime)) tomorrow.toString() else today.toString()
+                                val oneHourStr = String.format(Locale.US, "%02d:%02d", oneHourLater.hour, oneHourLater.minute)
+                                DropdownMenuItem(
+                                    text = { Text("1 小时后 ($oneHourStr)", color = AppColors.TextPrimary) },
+                                    onClick = { newDueDate = oneHourDate; newDueTime = oneHourStr; showRemindMenu = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("今日晚些时候 (22:00)", color = AppColors.TextPrimary) },
+                                    onClick = {
+                                        newDueDate = if (nowTime.hour >= 22) tomorrow.toString() else today.toString()
+                                        newDueTime = "22:00"
                                         showRemindMenu = false
-                                        DatePickerDialog(context, { _, y, mZero, d ->
-                                            val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                            TimePickerDialog(context, { _, h, min ->
-                                                newDueDate = pickedDate
-                                                newDueTime = String.format(Locale.US, "%02d:%02d", h, min)
-                                            }, nowTime.hour, (nowTime.minute + 5) % 60, true).show()
-                                        }, today.year, today.monthValue - 1, today.dayOfMonth).show()
-                                    })
-                                }
-                            }
-
-                            // 重复 Dropdown
-                            Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { showRepeatMenu = true }.padding(vertical = 4.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Repeat, null, tint = if (newRecurrence != "none") accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(
-                                        text = if (newRecurrence != "none") (CloudThemes.recurrenceLabels[newRecurrence] ?: "重复") else "重复",
-                                        fontSize = 13.sp,
-                                        color = if (newRecurrence != "none") accent else AppColors.TextSecondary
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("明天 (09:00)", color = AppColors.TextPrimary) },
+                                    onClick = { newDueDate = tomorrow.toString(); newDueTime = "09:00"; showRemindMenu = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("下周 (周一 09:00)", color = AppColors.TextPrimary) },
+                                    onClick = { newDueDate = nextMonday.toString(); newDueTime = "09:00"; showRemindMenu = false }
+                                )
+                                DropdownMenuItem(text = { Text("选择日期和时间", color = AppColors.AccentBlue) }, onClick = {
+                                    showRemindMenu = false
+                                    DatePickerDialog(context, { _, y, mZero, d ->
+                                        val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
+                                        TimePickerDialog(context, { _, h, min ->
+                                            newDueDate = pickedDate
+                                            newDueTime = String.format(Locale.US, "%02d:%02d", h, min)
+                                        }, nowTime.hour, (nowTime.minute + 5) % 60, true).show()
+                                    }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                })
+                                if (newDueTime != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("清除提醒时间", color = AppColors.Danger) },
+                                        onClick = { newDueTime = null; showRemindMenu = false }
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = showRepeatMenu,
-                                    onDismissRequest = { showRepeatMenu = false },
-                                    modifier = Modifier.background(AppColors.Dialog)
-                                ) {
-                                    CloudThemes.recurrenceLabels.forEach { (key, label) ->
-                                        DropdownMenuItem(
-                                            text = { Text(label, color = AppColors.TextPrimary) },
-                                            onClick = { newRecurrence = key; showRepeatMenu = false }
-                                        )
-                                    }
+                            }
+                        }
+
+                        // 重复 Dropdown
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showRepeatMenu = true }.padding(vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Repeat, null, tint = if (newRecurrence != "none") accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    text = if (newRecurrence != "none") (CloudThemes.recurrenceLabels[newRecurrence] ?: "重复") else "重复",
+                                    fontSize = 13.sp,
+                                    color = if (newRecurrence != "none") accent else AppColors.TextSecondary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showRepeatMenu,
+                                onDismissRequest = { showRepeatMenu = false },
+                                modifier = Modifier.background(AppColors.Dialog)
+                            ) {
+                                CloudThemes.recurrenceLabels.forEach { (key, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label, color = AppColors.TextPrimary) },
+                                        onClick = { newRecurrence = key; showRepeatMenu = false }
+                                    )
                                 }
                             }
                         }

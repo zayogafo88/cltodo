@@ -1,5 +1,6 @@
 package com.cloudtodo.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,11 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -59,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.ListEntity
 import com.cloudtodo.data.TaskEntity
+import kotlinx.coroutines.delay
 
 sealed class SelectedDestination {
     data class Smart(val key: String, val title: String, val theme: String) : SelectedDestination()
@@ -85,6 +91,7 @@ fun HomeScreen(
     onScanToJoin: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val myDayCount = tasks.count { !it.isCompleted && it.myDayDate == today }
     val importantCount = tasks.count { !it.isCompleted && it.isImportant }
     val plannedCount = tasks.count { !it.isCompleted && (!it.dueDate.isNullOrBlank() || it.recurrenceRule != "none") }
@@ -93,6 +100,21 @@ fun HomeScreen(
 
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    BackHandler(enabled = searchOpen) {
+        keyboardController?.hide()
+        searchQuery = ""
+        searchOpen = false
+    }
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            delay(60)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -121,11 +143,18 @@ fun HomeScreen(
                         if (searchQuery.isEmpty()) Text("搜索任务、备注...", color = AppColors.TextMuted, fontSize = 16.sp)
                         inner()
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester)
                 )
                 IconButton(
                     onClick = {
-                        if (searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = false
+                        if (searchQuery.isNotEmpty()) {
+                            searchQuery = ""
+                        } else {
+                            keyboardController?.hide()
+                            searchOpen = false
+                        }
                     },
                     modifier = Modifier.size(32.dp)
                 ) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Calendar,
   Download,
   KeyRound,
@@ -98,6 +99,9 @@ export default function App() {
 
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPreset, setQuickPreset] = useState<{ date: string; time: string; label: string } | null>(null);
+  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+  const desktopQuickInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileQuickInputRef = useRef<HTMLInputElement | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [shareModalList, setShareModalList] = useState<TodoList | null>(null);
@@ -110,6 +114,7 @@ export default function App() {
   const [editListModal, setEditListModal] = useState<TodoList | null>(null);
   const [editListName, setEditListName] = useState('');
   const [editListIcon, setEditListIcon] = useState('📋');
+  const [editListTheme, setEditListTheme] = useState('theme-aurora');
 
   const [gearOpen, setGearOpen] = useState(false);
   const [appQrOpen, setAppQrOpen] = useState(false);
@@ -132,6 +137,12 @@ export default function App() {
   const completedPressTimerRef = useRef<number | null>(null);
   const completedPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const completedLongPressedRef = useRef(false);
+
+  useEffect(() => {
+    if (mobileAddOpen) {
+      window.setTimeout(() => mobileQuickInputRef.current?.focus(), 30);
+    }
+  }, [mobileAddOpen]);
 
   useEffect(() => {
     localStorage.setItem('cloudtodo_theme_mode', themeMode);
@@ -535,13 +546,15 @@ export default function App() {
     if (!name) return;
     const id = editListModal.id;
     const prevLists = lists;
-    setLists((prev) => prev.map((l) => (l.id === id ? { ...l, name, icon: editListIcon } : l)));
+    setLists((prev) =>
+      prev.map((l) => (l.id === id ? { ...l, name, icon: editListIcon, theme_gradient: editListTheme } : l))
+    );
     setEditListModal(null);
 
     try {
       await apiFetch(`/api/v1/lists/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name, icon: editListIcon }),
+        body: JSON.stringify({ name, icon: editListIcon, theme_gradient: editListTheme }),
       });
       showToast('已更新清单');
     } catch (err) {
@@ -939,8 +952,9 @@ export default function App() {
                           setEditListModal(activeList);
                           setEditListName(activeList.name);
                           setEditListIcon(activeList.icon);
+                          setEditListTheme(activeList.theme_gradient || 'theme-aurora');
                         }}
-                        title="重命名或更换图标"
+                        title="重命名、图标或配色"
                         className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 transition shrink-0"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -969,7 +983,7 @@ export default function App() {
                         type="button"
                         onClick={() => setShareModalList(activeList)}
                         title="分享清单"
-                        className="px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-md text-xs font-semibold flex items-center gap-1.5"
+                        className="hidden lg:inline-flex px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-md text-xs font-semibold items-center gap-1.5"
                       >
                         {activeList.share_enabled ? <Users className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
                         <span>{activeList.share_enabled ? '已共享' : '分享'}</span>
@@ -989,12 +1003,12 @@ export default function App() {
               </div>
 
               {/* Dedicated Scrollable Task Area with visible scrollbar */}
-              <div className="flex-1 min-h-0 overflow-y-auto task-scroll px-3 sm:px-6 pb-3 space-y-3">
+              <div className="flex-1 min-h-0 overflow-y-auto task-scroll px-3 sm:px-6 pb-24 lg:pb-3 space-y-3">
                 {/* Pending Tasks */}
                 <div className="space-y-2">
                   {pendingTasks.length === 0 && (
                     <div className="rounded-2xl bg-white/15 backdrop-blur-md p-6 text-center text-white text-xs">
-                      {isSearching ? '没有找到匹配的任务' : '暂无待办任务，在下方快速添加一条吧'}
+                      {isSearching ? '没有找到匹配的任务' : '暂无待办任务，点右下角 + 或下方输入框快速添加一条吧'}
                     </div>
                   )}
                   {pendingTasks.map((t) => {
@@ -1086,28 +1100,39 @@ export default function App() {
                 )}
               </div>
 
-              {/* Pinned Mobile-Safe Quick Add Bar */}
+              {/* Desktop: Persistent Bottom Quick Add Bar */}
               {!isSearching && (
-                <div className="shrink-0 px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-                  <div className="w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md rounded-2xl p-2.5 sm:p-3 shadow-xl space-y-2">
-                    <div className="flex items-center gap-2 w-full min-w-0">
-                      <Plus className="w-5 h-5 text-indigo-600 shrink-0" />
+                <div className="hidden lg:block shrink-0 px-6 pt-2 pb-4">
+                  <div className="w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md rounded-2xl p-3 shadow-xl space-y-2">
+                    <div className="flex items-center gap-2.5 w-full min-w-0">
+                      <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />
                       <input
+                        ref={desktopQuickInputRef}
                         type="text"
                         placeholder="添加任务，按回车创建..."
                         value={quickTitle}
                         onChange={(e) => setQuickTitle(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleAddTask()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            handleAddTask();
+                            desktopQuickInputRef.current?.focus();
+                          }
+                        }}
                         className="flex-1 w-0 min-w-0 bg-transparent text-sm focus:outline-none"
                       />
                       <button
-                        onClick={handleAddTask}
-                        className="px-3 sm:px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0 whitespace-nowrap"
+                        type="button"
+                        onClick={() => {
+                          handleAddTask();
+                          desktopQuickInputRef.current?.focus();
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0 whitespace-nowrap"
                       >
                         添加
                       </button>
                     </div>
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pt-1.5 border-t border-slate-100">
+                    <div className="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-100">
                       {(
                         [
                           ['today14', '今天 14:00'],
@@ -1120,9 +1145,92 @@ export default function App() {
                         return (
                           <button
                             key={key}
+                            type="button"
                             onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
                             className={`px-2.5 py-1 rounded-lg text-xs font-medium transition shrink-0 whitespace-nowrap ${
                               active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-indigo-50'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile: Circular '+' FAB & Microsoft To Do style Bottom Quick Add Sheet */}
+              {!isSearching && !mobileAddOpen && (
+                <button
+                  type="button"
+                  onClick={() => setMobileAddOpen(true)}
+                  title="添加任务"
+                  className="lg:hidden fixed right-5 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-30 w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-2xl flex items-center justify-center transition"
+                >
+                  <Plus className="w-7 h-7" />
+                </button>
+              )}
+
+              {!isSearching && mobileAddOpen && (
+                <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end">
+                  <div
+                    onClick={() => setMobileAddOpen(false)}
+                    className="absolute inset-0 bg-black/35 backdrop-blur-[1px]"
+                  />
+                  <div className="relative z-10 w-full bg-white rounded-t-2xl shadow-2xl px-4 pt-3.5 pb-[max(0.9rem,env(safe-area-inset-bottom))] space-y-2.5">
+                    <div className="flex items-center gap-2.5 w-full min-w-0">
+                      <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />
+                      <input
+                        ref={mobileQuickInputRef}
+                        type="text"
+                        autoFocus
+                        placeholder="添加任务"
+                        value={quickTitle}
+                        onChange={(e) => setQuickTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setMobileAddOpen(false);
+                          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            handleAddTask();
+                            mobileQuickInputRef.current?.focus();
+                          }
+                        }}
+                        className="flex-1 w-0 min-w-0 bg-transparent text-base text-slate-800 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddTask();
+                          mobileQuickInputRef.current?.focus();
+                        }}
+                        disabled={!quickTitle.trim()}
+                        title="添加"
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${
+                          quickTitle.trim() ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'
+                        }`}
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100">
+                      {(
+                        [
+                          ['today14', '今天 14:00'],
+                          ['tonight19', '今晚 19:00'],
+                          ['tomorrow09', '明天 09:00'],
+                          ['plus1h', '1 小时后'],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const active = quickPreset?.label === label;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition shrink-0 whitespace-nowrap ${
+                              active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
                             }`}
                           >
                             {label}
@@ -1256,6 +1364,27 @@ export default function App() {
               onChange={(e) => setEditListName(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-500">主题配色</div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {THEME_OPTIONS.map((opt) => {
+                  const selected = editListTheme === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setEditListTheme(opt.key)}
+                      title={opt.label}
+                      className={`w-7 h-7 rounded-full ${opt.key} flex items-center justify-center transition ${
+                        selected ? 'ring-2 ring-offset-2 ring-indigo-500 scale-110' : 'opacity-85 hover:opacity-100'
+                      }`}
+                    >
+                      {selected && <span className="w-2.5 h-2.5 rounded-full bg-white shadow" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className="flex items-center justify-between gap-2 pt-1">
               {editListModal.my_role === 'owner' ? (
                 <button
@@ -1406,7 +1535,7 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-3">
+        <div className="toast-pill fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-3">
           <span>{toast.msg}</span>
           {toast.onUndo && (
             <button

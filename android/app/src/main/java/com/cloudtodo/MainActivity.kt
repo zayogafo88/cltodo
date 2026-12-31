@@ -283,7 +283,6 @@ private fun CloudToDoRoot(
     var editListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var shareListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var showJoinDialog by remember { mutableStateOf(false) }
-    var pendingTimedCreate by remember { mutableStateOf<Pair<String, String>?>(null) }
     var timelineOriginListId by remember { mutableStateOf<String?>(null) }
     var timelineUndo by remember { mutableStateOf<Triple<TaskEntity, String, String>?>(null) } // task, prevTime, newTime
     var qrMode by remember { mutableStateOf("server") } // "server" | "join"
@@ -768,6 +767,8 @@ private fun CloudToDoRoot(
                 "timeline" -> {
                     CalendarTimelineScreen(
                         tasks = allTasks,
+                        lists = lists,
+                        defaultListId = timelineOriginListId,
                         listNameById = listNameById,
                         undoLabel = timelineUndo?.let { "已调整至 ${it.third}" },
                         onUndoReschedule = {
@@ -780,7 +781,30 @@ private fun CloudToDoRoot(
                         onBack = { destination = null },
                         onOpenTask = { selectedTaskId = it.id },
                         onToggleComplete = ::handleToggleComplete,
-                        onAddTimedTask = { date, time -> pendingTimedCreate = date to time },
+                        onCreateTimedTask = { newTitle, pickedListId, date, time, recurrence ->
+                            val item = TaskEntity(
+                                id = UUID.randomUUID().toString(),
+                                listId = pickedListId,
+                                title = newTitle,
+                                dueDate = date,
+                                dueTime = time,
+                                recurrenceRule = recurrence,
+                                myDayDate = if (date == today) today else null,
+                                creatorUsername = username,
+                                syncStatus = "PENDING_PUSH"
+                            )
+                            scope.launch {
+                                db.taskDao().upsert(item)
+                                scheduleLocalAlarm(item, notifyUser = !time.isNullOrBlank())
+                                MyDayWidget.refreshAll(context)
+                                runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
+                                    .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
+                                    .onFailure {
+                                        SyncManager.enqueueOp(db, "CREATE_TASK", item.id)
+                                        toast("离线已保存，联网后将自动同步")
+                                    }
+                            }
+                        },
                         onRescheduleTask = { task, newTime ->
                             val prevTime = task.dueTime ?: "09:00"
                             timelineUndo = Triple(task, prevTime, newTime)
@@ -987,8 +1011,7 @@ private fun CloudToDoRoot(
                                 .background(if (selected) AppColors.AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
                                 .clickable {
                                     scope.launch {
-                                        prefs.saveWidgetScope(scopeKey)
-                                        MyDayWidget.refreshAll(context)
+                                        MyDayWidget.setScope(context, scopeKey)
                                         showWidgetListPicker = false
                                         toast("小组件已切换为「${label.substringAfter("  ")}」")
                                     }
@@ -1013,92 +1036,6 @@ private fun CloudToDoRoot(
             confirmButton = {
                 TextButton(onClick = { showWidgetListPicker = false }) {
                     Text("关闭", color = AppColors.TextSecondary)
-                }
-            }
-        )
-    }
-
-    // Timeline Quick Create Dialog (with list selector defaulting to origin list!)
-    pendingTimedCreate?.let { (date, time) ->
-        var title by remember { mutableStateOf("") }
-        var pickedListId by remember(timelineOriginListId) {
-            mutableStateOf(
-                timelineOriginListId?.takeIf { id -> lists.any { it.id == id } }
-                    ?: lists.find { it.isDefault }?.id
-                    ?: lists.firstOrNull()?.id
-                    ?: ""
-            )
-        }
-        AlertDialog(
-            onDismissRequest = { pendingTimedCreate = null },
-            containerColor = AppColors.Dialog,
-            title = { Text("新建日程 · $time", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("任务标题", color = AppColors.TextSecondary) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AppColors.AccentBlue,
-                            unfocusedBorderColor = AppColors.Divider,
-                            focusedTextColor = AppColors.TextPrimary,
-                            unfocusedTextColor = AppColors.TextPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("归属清单", fontSize = 12.sp, color = AppColors.TextSecondary)
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        lists.forEach { l ->
-                            val active = pickedListId == l.id
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (active) AppColors.AccentBlue else AppColors.ListCanvas,
-                                onClick = { pickedListId = l.id }
-                            ) {
-                                Text(
-                                    "${l.icon} ${l.name}",
-                                    color = if (active) AppColors.OnAccent else AppColors.TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = title.trim()
-                    if (trimmed.isNotEmpty() && pickedListId.isNotBlank()) {
-                        val item = TaskEntity(
-                            id = UUID.randomUUID().toString(),
-                            listId = pickedListId,
-                            title = trimmed,
-                            dueDate = date,
-                            dueTime = time,
-                            myDayDate = if (date == today) today else null,
-                            creatorUsername = username,
-                            syncStatus = "PENDING_PUSH"
-                        )
-                        scope.launch {
-                            db.taskDao().upsert(item)
-                            scheduleLocalAlarm(item, notifyUser = true)
-                            MyDayWidget.refreshAll(context)
-                            runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
-                                .onSuccess { db.taskDao().upsert(item.copy(syncStatus = "SYNCED")) }
-                                .onFailure { SyncManager.enqueueOp(db, "CREATE_TASK", item.id) }
-                        }
-                        pendingTimedCreate = null
-                    }
-                }) { Text("创建", color = AppColors.AccentBlue, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingTimedCreate = null }) {
-                    Text("取消", color = AppColors.TextSecondary)
                 }
             }
         )

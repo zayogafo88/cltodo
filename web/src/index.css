@@ -215,3 +215,7 @@ html[data-theme="dark"] .task-scroll::-webkit-scrollbar-thumb {
 html[data-theme="dark"] .timeline-scroll::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.32);
 }
+html[data-theme="dark"] .toast-pill {
+  background-color: #1f222a !important;
+  border: 1px solid #323642;
+}
