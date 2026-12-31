@@ -68,11 +68,20 @@ class ServerPrefs(private val context: Context) {
         context.dataStore.edit { it[keyThemeMode] = safe }
     }
 
-    suspend fun toggleWidgetScope(): String {
-        var next = "all"
+    suspend fun saveWidgetScope(scope: String) {
+        context.dataStore.edit { it[keyWidgetScope] = scope }
+    }
+
+    suspend fun cycleWidgetScope(availableScopes: List<String>): String {
+        var next = availableScopes.firstOrNull() ?: "myday"
         context.dataStore.edit { prefs ->
             val current = prefs[keyWidgetScope] ?: "myday"
-            next = if (current == "myday") "all" else "myday"
+            val idx = availableScopes.indexOf(current)
+            next = if (idx >= 0 && availableScopes.isNotEmpty()) {
+                availableScopes[(idx + 1) % availableScopes.size]
+            } else {
+                availableScopes.firstOrNull() ?: "myday"
+            }
             prefs[keyWidgetScope] = next
         }
         return next

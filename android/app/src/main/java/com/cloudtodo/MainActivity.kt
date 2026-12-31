@@ -117,6 +117,7 @@ private const val TOKEN_LOADING = "__CLOUDTODO_LOADING__"
 
 class MainActivity : ComponentActivity() {
     private val widgetActionState = mutableStateOf<String?>(null)
+    private val widgetScopeExtra = mutableStateOf<String?>(null)
     private val widgetActionNonce = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -184,8 +185,12 @@ class MainActivity : ComponentActivity() {
                         prefs = prefs,
                         themeMode = themeMode,
                         widgetAction = widgetActionState.value,
+                        widgetScopeParam = widgetScopeExtra.value,
                         widgetActionNonce = widgetActionNonce.intValue,
-                        onConsumeWidgetAction = { widgetActionState.value = null }
+                        onConsumeWidgetAction = {
+                            widgetActionState.value = null
+                            widgetScopeExtra.value = null
+                        }
                     )
                 }
             }
@@ -202,8 +207,10 @@ class MainActivity : ComponentActivity() {
         val action = intent?.getStringExtra("widget_action")
         if (!action.isNullOrBlank()) {
             widgetActionState.value = action
+            widgetScopeExtra.value = intent.getStringExtra("widget_scope")
             widgetActionNonce.intValue += 1
             intent.removeExtra("widget_action")
+            intent.removeExtra("widget_scope")
         }
     }
 }
@@ -241,6 +248,7 @@ private fun CloudToDoRoot(
     prefs: ServerPrefs,
     themeMode: String,
     widgetAction: String?,
+    widgetScopeParam: String?,
     widgetActionNonce: Int,
     onConsumeWidgetAction: () -> Unit
 ) {
@@ -253,6 +261,7 @@ private fun CloudToDoRoot(
     var today by remember { mutableStateOf(LocalDate.now().toString()) }
 
     val savedServerUrl by prefs.serverUrl.collectAsState(initial = BuildConfig.DEFAULT_SERVER_URL)
+    val savedWidgetScope by prefs.widgetScope.collectAsState(initial = "myday")
     val tokenState by prefs.token.collectAsState(initial = TOKEN_LOADING)
     val userId by prefs.userId.collectAsState(initial = "")
     val username by prefs.username.collectAsState(initial = "")
@@ -263,6 +272,7 @@ private fun CloudToDoRoot(
     var destination by remember { mutableStateOf<SelectedDestination?>(null) }
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var showWidgetListPicker by remember { mutableStateOf(false) }
     var openAddBarOnNextList by remember { mutableStateOf(false) }
     var authLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -278,7 +288,34 @@ private fun CloudToDoRoot(
     var qrMode by remember { mutableStateOf("server") } // "server" | "join"
 
     val listNameById = remember(lists) { lists.associate { it.id to it.name } }
+    val widgetScopeLabel = remember(savedWidgetScope, lists) {
+        when {
+            savedWidgetScope == "myday" -> "我的一天"
+            savedWidgetScope == "important" -> "重要"
+            savedWidgetScope == "planned" -> "计划内"
+            savedWidgetScope == "all" -> "全部待办"
+            savedWidgetScope.startsWith("list:") -> {
+                val id = savedWidgetScope.removePrefix("list:")
+                lists.find { it.id == id }?.name ?: "我的一天"
+            }
+            else -> "我的一天"
+        }
+    }
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    fun resolveWidgetDestination(scopeKey: String?): SelectedDestination {
+        return when {
+            scopeKey == "important" -> SelectedDestination.Smart("important", "重要", "theme-rose")
+            scopeKey == "planned" -> SelectedDestination.Smart("planned", "计划内", "theme-teal")
+            scopeKey != null && scopeKey.startsWith("list:") -> {
+                val id = scopeKey.removePrefix("list:")
+                val found = lists.find { it.id == id }
+                if (found != null) SelectedDestination.CustomList(found)
+                else SelectedDestination.Smart("myday", "我的一天", "theme-aurora")
+            }
+            else -> SelectedDestination.Smart("myday", "我的一天", "theme-aurora")
+        }
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -341,37 +378,43 @@ private fun CloudToDoRoot(
         }
     }
 
+    // Completely silent background sync by default (no spinning popup indicator!)
     fun syncFromCloud(
         activeToken: String,
         activeUrl: String,
-        showIndicator: Boolean = true,
         minIntervalMs: Long = 0L
     ) {
         scope.launch {
-            if (showIndicator) isSyncing = true
-            try {
-                SyncManager.syncAll(
-                    context = context,
-                    serverUrl = activeUrl,
-                    token = activeToken,
-                    today = today,
-                    minIntervalMs = minIntervalMs
-                )
-            } finally {
-                if (showIndicator) isSyncing = false
-            }
+            SyncManager.syncAll(
+                context = context,
+                serverUrl = activeUrl,
+                token = activeToken,
+                today = today,
+                minIntervalMs = minIntervalMs
+            )
         }
     }
 
-    // Handle widget shortcut actions (+ quick add / settings)
-    LaunchedEffect(widgetAction, widgetActionNonce, tokenState) {
-        if (tokenState == TOKEN_LOADING || tokenState.isNullOrBlank()) return@LaunchedEffect
+    // Handle widget shortcut actions (open list / quick add into widget's current list / pick widget list)
+    LaunchedEffect(widgetAction, widgetScopeParam, widgetActionNonce, tokenState, lists) {
+        if (tokenState == TOKEN_LOADING || tokenState.isNullOrBlank() || widgetAction == null) return@LaunchedEffect
         when (widgetAction) {
-            "quick_add_myday" -> {
+            "open_scope" -> {
+                showSettings = false
+                selectedTaskId = null
+                openAddBarOnNextList = false
+                destination = resolveWidgetDestination(widgetScopeParam)
+                onConsumeWidgetAction()
+            }
+            "quick_add_scope", "quick_add_myday" -> {
                 showSettings = false
                 selectedTaskId = null
                 openAddBarOnNextList = true
-                destination = SelectedDestination.Smart("myday", "我的一天", "theme-aurora")
+                destination = resolveWidgetDestination(widgetScopeParam)
+                onConsumeWidgetAction()
+            }
+            "pick_widget_list" -> {
+                showWidgetListPicker = true
                 onConsumeWidgetAction()
             }
             "settings" -> {
@@ -389,7 +432,7 @@ private fun CloudToDoRoot(
         }
     }
 
-    // 1) Auto-sync + midnight date check whenever app returns to foreground (ON_RESUME)
+    // 1) Silent auto-sync + midnight date check whenever app returns to foreground (ON_RESUME)
     DisposableEffect(lifecycleOwner, tokenState, savedServerUrl) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -397,7 +440,7 @@ private fun CloudToDoRoot(
                 if (latestToday != today) today = latestToday
                 val tk = tokenState
                 if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
-                    syncFromCloud(tk, savedServerUrl, showIndicator = false, minIntervalMs = 5_000L)
+                    syncFromCloud(tk, savedServerUrl, minIntervalMs = 5_000L)
                 }
             }
         }
@@ -415,16 +458,16 @@ private fun CloudToDoRoot(
         }
     }
 
-    // 3) Initial sync on login + 30s foreground periodic background sync
+    // 3) Silent initial sync on login + 30s foreground periodic background sync
     LaunchedEffect(tokenState, savedServerUrl) {
         val tk = tokenState
         if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
-            syncFromCloud(tk, savedServerUrl, showIndicator = true, minIntervalMs = 0L)
+            syncFromCloud(tk, savedServerUrl, minIntervalMs = 0L)
             while (isActive) {
                 delay(30_000L)
                 val latestToday = LocalDate.now().toString()
                 if (latestToday != today) today = latestToday
-                syncFromCloud(tk, savedServerUrl, showIndicator = false, minIntervalMs = 25_000L)
+                syncFromCloud(tk, savedServerUrl, minIntervalMs = 25_000L)
             }
         }
     }
@@ -433,7 +476,7 @@ private fun CloudToDoRoot(
     LaunchedEffect(destination, showSettings) {
         val tk = tokenState
         if (tk != TOKEN_LOADING && !tk.isNullOrBlank() && !showSettings) {
-            syncFromCloud(tk, savedServerUrl, showIndicator = false, minIntervalMs = 8_000L)
+            syncFromCloud(tk, savedServerUrl, minIntervalMs = 8_000L)
         }
     }
 
@@ -564,7 +607,7 @@ private fun CloudToDoRoot(
                     db.taskDao().upsert(updated.copy(syncStatus = "SYNCED"))
                     if (spawned) {
                         toast("已完成重复任务，已自动生成下一期")
-                        syncFromCloud(activeToken, savedServerUrl, showIndicator = false)
+                        syncFromCloud(activeToken, savedServerUrl)
                     }
                 }
                 .onFailure {
@@ -634,11 +677,13 @@ private fun CloudToDoRoot(
                         username = username,
                         serverUrl = savedServerUrl,
                         themeMode = themeMode,
+                        widgetScopeLabel = widgetScopeLabel,
                         isSyncing = isSyncing,
                         onBack = { showSettings = false },
                         onSelectThemeMode = { mode ->
                             scope.launch { prefs.saveThemeMode(mode) }
                         },
+                        onPickWidgetList = { showWidgetListPicker = true },
                         onSaveServerUrl = { newUrl ->
                             scope.launch {
                                 val normalized = newUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
@@ -650,8 +695,8 @@ private fun CloudToDoRoot(
                         },
                         onScanServerQr = ::launchServerQr,
                         onSyncNow = {
-                            syncFromCloud(activeToken, savedServerUrl, showIndicator = true, minIntervalMs = 0L)
-                            toast("正在同步云端数据...")
+                            syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L)
+                            toast("已在后台同步")
                         },
                         onRequestNotificationPermission = ::requestNotificationPermissionOrOpenSettings,
                         onLogout = {
@@ -691,6 +736,7 @@ private fun CloudToDoRoot(
                             val optimisticSteps = t.parseSteps() + tempStep
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(optimisticSteps)))
+                                MyDayWidget.refreshAll(context)
                                 runCatching { CloudToDoApi.addStep(savedServerUrl, activeToken, t.id, stepTitle) }
                                     .onSuccess { realStep ->
                                         val fixed = optimisticSteps.map { if (it.id == tempStep.id) realStep else it }
@@ -703,6 +749,7 @@ private fun CloudToDoRoot(
                             val nextSteps = t.parseSteps().map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
+                                MyDayWidget.refreshAll(context)
                                 runCatching { CloudToDoApi.toggleStep(savedServerUrl, activeToken, step.id, nextDone) }
                             }
                         },
@@ -710,6 +757,7 @@ private fun CloudToDoRoot(
                             val nextSteps = t.parseSteps().filterNot { it.id == step.id }
                             scope.launch {
                                 db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
+                                MyDayWidget.refreshAll(context)
                                 runCatching { CloudToDoApi.deleteStep(savedServerUrl, activeToken, step.id) }
                             }
                         }
@@ -774,7 +822,7 @@ private fun CloudToDoRoot(
                         isCustomList = isCustom,
                         isDefaultList = latestList?.isDefault == true,
                         isShared = latestList?.shareEnabled == true || (latestList?.memberCount ?: 1) > 1,
-                        isSyncing = isSyncing,
+                        isSyncing = false,
                         initialAddBarOpen = openAddBarOnNextList,
                         tasks = filtered,
                         listNameById = listNameById,
@@ -783,11 +831,12 @@ private fun CloudToDoRoot(
                             openAddBarOnNextList = false
                             destination = null
                         },
-                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, showIndicator = true, minIntervalMs = 0L) },
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
                         onChangeTheme = { newTheme ->
                             if (latestList != null) {
                                 scope.launch {
                                     db.listDao().upsert(latestList.copy(themeGradient = newTheme))
+                                    MyDayWidget.refreshAll(context)
                                     runCatching { CloudToDoApi.updateList(savedServerUrl, activeToken, latestList.id, theme = newTheme) }
                                 }
                             }
@@ -802,6 +851,7 @@ private fun CloudToDoRoot(
                             if (latestList != null) {
                                 scope.launch {
                                     db.listDao().deleteById(latestList.id)
+                                    MyDayWidget.refreshAll(context)
                                     destination = null
                                     runCatching { CloudToDoApi.deleteList(savedServerUrl, activeToken, latestList.id) }
                                         .onSuccess { toast("已删除清单「${latestList.name}」") }
@@ -851,8 +901,8 @@ private fun CloudToDoRoot(
                         serverUrl = savedServerUrl,
                         lists = lists,
                         tasks = allTasks,
-                        isSyncing = isSyncing,
-                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, showIndicator = true, minIntervalMs = 0L) },
+                        isSyncing = false,
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
                         onOpenSettings = {
                             serverInput = savedServerUrl
                             showSettings = true
@@ -881,9 +931,64 @@ private fun CloudToDoRoot(
             token = activeToken,
             currentUserId = userId,
             onDismiss = { shareListTarget = null },
-            onUpdated = { syncFromCloud(activeToken, savedServerUrl, showIndicator = false) },
+            onUpdated = { syncFromCloud(activeToken, savedServerUrl) },
             onLeftList = { destination = null },
             onToast = ::toast
+        )
+    }
+
+    // Widget Display List Picker Dialog (opened from widget ⚙ icon OR Settings -> 小组件显示清单)
+    if (showWidgetListPicker) {
+        val options = buildList {
+            add("myday" to "☀️  我的一天")
+            add("important" to "⭐  重要")
+            add("planned" to "📅  计划内")
+            add("all" to "📋  全部待办")
+            lists.forEach { l -> add("list:${l.id}" to "${l.icon}  ${l.name}") }
+        }
+        AlertDialog(
+            onDismissRequest = { showWidgetListPicker = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("选择桌面小组件显示的清单", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    options.forEach { (scopeKey, label) ->
+                        val selected = savedWidgetScope == scopeKey
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) AppColors.AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable {
+                                    scope.launch {
+                                        prefs.saveWidgetScope(scopeKey)
+                                        MyDayWidget.refreshAll(context)
+                                        showWidgetListPicker = false
+                                        toast("小组件已切换为「${label.substringAfter("  ")}」")
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) AppColors.AccentBlue else AppColors.TextPrimary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 15.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selected) {
+                                Text("✓", color = AppColors.AccentBlue, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWidgetListPicker = false }) {
+                    Text("关闭", color = AppColors.TextSecondary)
+                }
+            }
         )
     }
 
@@ -1178,6 +1283,7 @@ private fun CloudToDoRoot(
                     if (trimmed.isNotEmpty()) {
                         scope.launch {
                             db.listDao().upsert(target.copy(name = trimmed, icon = icon, themeGradient = selectedTheme))
+                            MyDayWidget.refreshAll(context)
                             runCatching {
                                 CloudToDoApi.updateList(
                                     savedServerUrl,

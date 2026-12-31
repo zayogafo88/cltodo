@@ -2,6 +2,7 @@ package com.cloudtodo.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -100,6 +101,11 @@ fun TaskDetailScreen(
         if (nextTitle != task.title || noteText != task.note) {
             onUpdate(task.copy(title = nextTitle, note = noteText))
         }
+    }
+
+    BackHandler {
+        commitFields()
+        onBack()
     }
 
     Column(

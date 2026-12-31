@@ -168,7 +168,7 @@ fun HomeScreen(
                         color = AppColors.TextPrimary
                     )
                     Text(
-                        text = if (isSyncing) "同步中..." else serverUrl.removePrefix("https://").removePrefix("http://"),
+                        text = serverUrl.removePrefix("https://").removePrefix("http://"),
                         fontSize = 12.sp,
                         color = AppColors.TextMuted
                     )

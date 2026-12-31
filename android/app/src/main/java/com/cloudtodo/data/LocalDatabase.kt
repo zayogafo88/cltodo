@@ -107,6 +107,9 @@ interface ListDao {
     @Query("SELECT * FROM lists ORDER BY isDefault DESC, name ASC")
     fun observeLists(): Flow<List<ListEntity>>
 
+    @Query("SELECT * FROM lists ORDER BY isDefault DESC, name ASC")
+    suspend fun getAllSnapshot(): List<ListEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: ListEntity)
 
@@ -128,10 +131,19 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TaskEntity?
 
-    @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC, updatedAt DESC LIMIT 12")
+    @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC, updatedAt DESC LIMIT 15")
     suspend fun getMyDaySnapshot(today: String): List<TaskEntity>
 
-    @Query("SELECT * FROM tasks WHERE isCompleted = 0 ORDER BY isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC LIMIT 12")
+    @Query("SELECT * FROM tasks WHERE isImportant = 1 AND isCompleted = 0 ORDER BY dueDate ASC, dueTime ASC, updatedAt DESC LIMIT 15")
+    suspend fun getImportantSnapshot(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE (dueDate IS NOT NULL OR recurrenceRule != 'none') AND isCompleted = 0 ORDER BY dueDate ASC, dueTime ASC, updatedAt DESC LIMIT 15")
+    suspend fun getPlannedSnapshot(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE listId = :listId AND isCompleted = 0 ORDER BY isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC LIMIT 15")
+    suspend fun getListSnapshot(listId: String): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 ORDER BY isImportant DESC, dueDate ASC, dueTime ASC, updatedAt DESC LIMIT 15")
     suspend fun getAllPendingSnapshot(): List<TaskEntity>
 
     @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND dueDate IS NOT NULL AND dueTime IS NOT NULL")
