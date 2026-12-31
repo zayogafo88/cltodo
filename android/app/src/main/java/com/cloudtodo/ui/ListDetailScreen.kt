@@ -151,7 +151,7 @@ fun ListDetailScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
+            .background(AppColors.ListCanvas)
     ) {
         // Subtle notebook horizontal ruled lines behind empty list area
         Column(modifier = Modifier.fillMaxSize()) {
@@ -169,7 +169,7 @@ fun ListDetailScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Top bar matching Screenshot 3 & 14
+            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -224,7 +224,7 @@ fun ListDetailScreen(
                 }
             }
 
-            // Large colored title matching Screenshot 3
+            // Large colored title
             Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
                 Text(
                     text = title,
@@ -254,73 +254,44 @@ fun ListDetailScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Compact dark task rows matching Screenshots 13 & 14
+            // Compact task rows (both pending & completed support swipe-to-delete / swipe-to-toggle)
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 items(pending, key = { it.id }) { task ->
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            when (value) {
-                                SwipeToDismissBoxValue.StartToEnd -> {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onToggleComplete(task)
-                                    false
-                                }
-                                SwipeToDismissBoxValue.EndToStart -> {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onDeleteTask(task)
-                                    true
-                                }
-                                else -> false
-                            }
+                    SwipeableTaskItem(
+                        task = task,
+                        accent = accent,
+                        listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                        onToggleComplete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleComplete(task)
+                        },
+                        onToggleImportant = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleImportant(task)
+                        },
+                        onClick = { onOpenTaskDetail(task) },
+                        onSwipeComplete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleComplete(task)
+                        },
+                        onSwipeDelete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDeleteTask(task)
                         }
                     )
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        backgroundContent = {
-                            val isComplete = dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isComplete) AppColors.AccentGreen else AppColors.Danger)
-                                    .padding(horizontal = 18.dp),
-                                contentAlignment = if (isComplete) Alignment.CenterStart else Alignment.CenterEnd
-                            ) {
-                                Icon(
-                                    imageVector = if (isComplete) Icons.Default.Check else Icons.Outlined.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                    ) {
-                        DarkTaskRow(
-                            task = task,
-                            accent = accent,
-                            listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
-                            onToggleComplete = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleComplete(task)
-                            },
-                            onToggleImportant = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleImportant(task)
-                            },
-                            onClick = { onOpenTaskDetail(task) }
-                        )
-                    }
                 }
 
                 if (done.isNotEmpty()) {
                     item {
                         Surface(
                             color = AppColors.Surface,
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            shadowElevation = if (AppColors.IsDark) 0.dp else 1.dp,
                             onClick = { showCompleted = !showCompleted },
                             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
                         ) {
@@ -334,13 +305,27 @@ fun ListDetailScreen(
                     }
                     if (showCompleted) {
                         items(done, key = { it.id }) { task ->
-                            DarkTaskRow(
+                            SwipeableTaskItem(
                                 task = task,
                                 accent = accent,
                                 listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
-                                onToggleComplete = { onToggleComplete(task) },
-                                onToggleImportant = { onToggleImportant(task) },
-                                onClick = { onOpenTaskDetail(task) }
+                                onToggleComplete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleComplete(task)
+                                },
+                                onToggleImportant = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleImportant(task)
+                                },
+                                onClick = { onOpenTaskDetail(task) },
+                                onSwipeComplete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleComplete(task)
+                                },
+                                onSwipeDelete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onDeleteTask(task)
+                                }
                             )
                         }
                     }
@@ -348,9 +333,13 @@ fun ListDetailScreen(
                 item { Spacer(Modifier.height(76.dp)) }
             }
 
-            // Keyboard-hugging inline Quick Add bar matching Screenshots 9, 10, 11, 12, 13
+            // Keyboard-hugging inline Quick Add bar
             if (addBarOpen) {
-                Surface(color = AppColors.SurfaceElevated, modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = AppColors.SurfaceElevated,
+                    shadowElevation = if (AppColors.IsDark) 0.dp else 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -375,7 +364,7 @@ fun ListDetailScreen(
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (newTitle.isNotBlank()) accent else Color(0xFF333336),
+                                color = if (newTitle.isNotBlank()) accent else AppColors.Divider,
                                 onClick = { submitNewTask() },
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -383,7 +372,7 @@ fun ListDetailScreen(
                                     Icon(
                                         Icons.Default.ArrowUpward,
                                         contentDescription = "添加",
-                                        tint = if (newTitle.isNotBlank()) Color.Black else AppColors.TextMuted,
+                                        tint = if (newTitle.isNotBlank()) AppColors.OnAccent else AppColors.TextMuted,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -451,17 +440,38 @@ fun ListDetailScreen(
                                     onDismissRequest = { showRemindMenu = false },
                                     modifier = Modifier.background(AppColors.Dialog)
                                 ) {
-                                    DropdownMenuItem(text = { Text("今日晚些时候 (22:00)", color = AppColors.TextPrimary) }, onClick = { newDueDate = today.toString(); newDueTime = "22:00"; showRemindMenu = false })
-                                    DropdownMenuItem(text = { Text("明天 (09:00)", color = AppColors.TextPrimary) }, onClick = { newDueDate = tomorrow.toString(); newDueTime = "09:00"; showRemindMenu = false })
-                                    DropdownMenuItem(text = { Text("下周 (周一 09:00)", color = AppColors.TextPrimary) }, onClick = { newDueDate = nextMonday.toString(); newDueTime = "09:00"; showRemindMenu = false })
-                                    DropdownMenuItem(text = { Text("选择日期和时间", color = AppColors.TextPrimary) }, onClick = {
+                                    val nowTime = java.time.LocalTime.now()
+                                    val oneHourLater = nowTime.plusHours(1)
+                                    val oneHourDate = if (oneHourLater.isBefore(nowTime)) tomorrow.toString() else today.toString()
+                                    val oneHourStr = String.format(Locale.US, "%02d:%02d", oneHourLater.hour, oneHourLater.minute)
+                                    DropdownMenuItem(
+                                        text = { Text("1 小时后 ($oneHourStr)", color = AppColors.TextPrimary) },
+                                        onClick = { newDueDate = oneHourDate; newDueTime = oneHourStr; showRemindMenu = false }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("今日晚些时候 (22:00)", color = AppColors.TextPrimary) },
+                                        onClick = {
+                                            newDueDate = if (nowTime.hour >= 22) tomorrow.toString() else today.toString()
+                                            newDueTime = "22:00"
+                                            showRemindMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("明天 (09:00)", color = AppColors.TextPrimary) },
+                                        onClick = { newDueDate = tomorrow.toString(); newDueTime = "09:00"; showRemindMenu = false }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("下周 (周一 09:00)", color = AppColors.TextPrimary) },
+                                        onClick = { newDueDate = nextMonday.toString(); newDueTime = "09:00"; showRemindMenu = false }
+                                    )
+                                    DropdownMenuItem(text = { Text("选择日期和时间", color = AppColors.AccentBlue) }, onClick = {
                                         showRemindMenu = false
                                         DatePickerDialog(context, { _, y, mZero, d ->
                                             val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
                                             TimePickerDialog(context, { _, h, min ->
                                                 newDueDate = pickedDate
                                                 newDueTime = String.format(Locale.US, "%02d:%02d", h, min)
-                                            }, 9, 0, true).show()
+                                            }, nowTime.hour, (nowTime.minute + 5) % 60, true).show()
                                         }, today.year, today.monthValue - 1, today.dayOfMonth).show()
                                     })
                                 }
@@ -506,7 +516,7 @@ fun ListDetailScreen(
                 onClick = { addBarOpen = true },
                 shape = CircleShape,
                 containerColor = accent,
-                contentColor = Color.Black,
+                contentColor = AppColors.OnAccent,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
@@ -548,6 +558,69 @@ fun ListDetailScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableTaskItem(
+    task: TaskEntity,
+    accent: Color,
+    listLabel: String?,
+    onToggleComplete: () -> Unit,
+    onToggleImportant: () -> Unit,
+    onClick: () -> Unit,
+    onSwipeComplete: () -> Unit,
+    onSwipeDelete: () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onSwipeComplete()
+                    false
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onSwipeDelete()
+                    true
+                }
+                else -> false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val isComplete = dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            val bgColor = if (isComplete) {
+                if (task.isCompleted) AppColors.AccentBlue else AppColors.AccentGreen
+            } else {
+                AppColors.Danger
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = if (isComplete) Alignment.CenterStart else Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = if (isComplete) Icons.Default.Check else Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = Color.White
+                )
+            }
+        }
+    ) {
+        DarkTaskRow(
+            task = task,
+            accent = accent,
+            listLabel = listLabel,
+            onToggleComplete = onToggleComplete,
+            onToggleImportant = onToggleImportant,
+            onClick = onClick
+        )
+    }
+}
+
 @Composable
 private fun DarkTaskRow(
     task: TaskEntity,
@@ -559,8 +632,9 @@ private fun DarkTaskRow(
 ) {
     val steps = remember(task.stepsJson) { task.parseSteps() }
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(8.dp),
         color = AppColors.Surface,
+        shadowElevation = if (AppColors.IsDark) 0.dp else 0.8.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -581,7 +655,7 @@ private fun DarkTaskRow(
                 contentAlignment = Alignment.Center
             ) {
                 if (task.isCompleted) {
-                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Check, contentDescription = null, tint = AppColors.OnAccent, modifier = Modifier.size(14.dp))
                 }
             }
             Spacer(Modifier.size(14.dp))

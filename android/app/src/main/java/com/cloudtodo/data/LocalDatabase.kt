@@ -115,6 +115,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE myDayDate = :today AND isCompleted = 0 ORDER BY isImportant DESC, dueTime ASC LIMIT 5")
     suspend fun getMyDaySnapshot(today: String): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND dueDate IS NOT NULL AND dueTime IS NOT NULL")
+    suspend fun getPendingTimedTasks(): List<TaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(task: TaskEntity)
 

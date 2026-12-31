@@ -80,7 +80,9 @@ fun TaskDetailScreen(
     onDeleteStep: (task: TaskEntity, step: TaskStepDto) -> Unit
 ) {
     val context = LocalContext.current
-    val today = remember { LocalDate.now().toString() }
+    val todayDate = remember { LocalDate.now() }
+    val today = remember { todayDate.toString() }
+    val tomorrow = remember { todayDate.plusDays(1).toString() }
     val isMyDay = task.myDayDate == today
     val steps = remember(task.stepsJson) { task.parseSteps() }
 
@@ -89,6 +91,7 @@ fun TaskDetailScreen(
     var newStepText by remember { mutableStateOf("") }
     var showRecurrenceDialog by remember { mutableStateOf(false) }
     var showListDialog by remember { mutableStateOf(false) }
+    var showRemindDialog by remember { mutableStateOf(false) }
 
     val currentListName = allLists.find { it.id == task.listId }?.let { "${it.name}" } ?: "任务"
 
@@ -102,11 +105,11 @@ fun TaskDetailScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
+            .background(AppColors.ListCanvas)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Dark top bar matching Screenshot 15
+        // Top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -126,99 +129,105 @@ fun TaskDetailScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Main Title + Subtask steps section
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(if (task.isCompleted) AppColors.AccentBlue else Color.Transparent)
-                            .border(1.8.dp, if (task.isCompleted) AppColors.AccentBlue else AppColors.TextSecondary, CircleShape)
-                            .clickable { onToggleComplete(task) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (task.isCompleted) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Spacer(Modifier.size(16.dp))
-                    BasicTextField(
-                        value = titleText,
-                        onValueChange = { titleText = it },
-                        cursorBrush = SolidColor(AppColors.AccentBlue),
-                        textStyle = TextStyle(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
-                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { onUpdate(task.copy(isImportant = !task.isImportant)) }) {
-                        Icon(
-                            if (task.isImportant) Icons.Default.Star else Icons.Outlined.StarOutline,
-                            contentDescription = "重要",
-                            tint = if (task.isImportant) AppColors.AccentBlue else AppColors.TextSecondary
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                steps.forEach { step ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 7.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+            Surface(
+                color = AppColors.Surface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(19.dp)
+                                .size(26.dp)
                                 .clip(CircleShape)
-                                .background(if (step.isCompleted) AppColors.AccentBlue else Color.Transparent)
-                                .border(1.5.dp, if (step.isCompleted) AppColors.AccentBlue else AppColors.TextSecondary, CircleShape)
-                                .clickable { onToggleStep(task, step) },
+                                .background(if (task.isCompleted) AppColors.AccentBlue else Color.Transparent)
+                                .border(1.8.dp, if (task.isCompleted) AppColors.AccentBlue else AppColors.TextSecondary, CircleShape)
+                                .clickable { onToggleComplete(task) },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (step.isCompleted) {
-                                Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(12.dp))
+                            if (task.isCompleted) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = AppColors.OnAccent, modifier = Modifier.size(16.dp))
                             }
                         }
-                        Spacer(Modifier.size(14.dp))
-                        Text(
-                            text = step.title,
-                            fontSize = 15.sp,
-                            color = if (step.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
-                            textDecoration = if (step.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                        Spacer(Modifier.size(16.dp))
+                        BasicTextField(
+                            value = titleText,
+                            onValueChange = { titleText = it },
+                            cursorBrush = SolidColor(AppColors.AccentBlue),
+                            textStyle = TextStyle(
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
+                                textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                            ),
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { onDeleteStep(task, step) }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "删除步骤", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { onUpdate(task.copy(isImportant = !task.isImportant)) }) {
+                            Icon(
+                                if (task.isImportant) Icons.Default.Star else Icons.Outlined.StarOutline,
+                                contentDescription = "重要",
+                                tint = if (task.isImportant) AppColors.AccentBlue else AppColors.TextSecondary
+                            )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = AppColors.AccentBlue, modifier = Modifier.size(21.dp))
-                    Spacer(Modifier.size(14.dp))
-                    BasicTextField(
-                        value = newStepText,
-                        onValueChange = { newStepText = it },
-                        cursorBrush = SolidColor(AppColors.AccentBlue),
-                        textStyle = TextStyle(fontSize = 15.sp, color = AppColors.TextPrimary),
-                        decorationBox = { inner ->
-                            if (newStepText.isEmpty()) Text("添加步骤", color = AppColors.AccentBlue, fontSize = 15.sp)
-                            inner()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (newStepText.isNotBlank()) {
-                        TextButton(onClick = { onAddStep(task, newStepText.trim()); newStepText = "" }) {
-                            Text("添加", color = AppColors.AccentBlue, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+
+                    steps.forEach { step ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .clip(CircleShape)
+                                    .background(if (step.isCompleted) AppColors.AccentBlue else Color.Transparent)
+                                    .border(1.5.dp, if (step.isCompleted) AppColors.AccentBlue else AppColors.TextSecondary, CircleShape)
+                                    .clickable { onToggleStep(task, step) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (step.isCompleted) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = AppColors.OnAccent, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                            Spacer(Modifier.size(14.dp))
+                            Text(
+                                text = step.title,
+                                fontSize = 15.sp,
+                                color = if (step.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
+                                textDecoration = if (step.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { onDeleteStep(task, step) }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Outlined.Close, contentDescription = "删除步骤", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = AppColors.AccentBlue, modifier = Modifier.size(21.dp))
+                        Spacer(Modifier.size(14.dp))
+                        BasicTextField(
+                            value = newStepText,
+                            onValueChange = { newStepText = it },
+                            cursorBrush = SolidColor(AppColors.AccentBlue),
+                            textStyle = TextStyle(fontSize = 15.sp, color = AppColors.TextPrimary),
+                            decorationBox = { inner ->
+                                if (newStepText.isEmpty()) Text("添加步骤", color = AppColors.AccentBlue, fontSize = 15.sp)
+                                inner()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (newStepText.isNotBlank()) {
+                            TextButton(onClick = { onAddStep(task, newStepText.trim()); newStepText = "" }) {
+                                Text("添加", color = AppColors.AccentBlue, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -227,7 +236,7 @@ fun TaskDetailScreen(
             // Block 1: 我的一天
             Surface(
                 color = AppColors.Surface,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
             ) {
                 DarkSettingRow(
@@ -244,27 +253,18 @@ fun TaskDetailScreen(
             // Block 2: 提醒我 / 截止日期 / 重复
             Surface(
                 color = AppColors.Surface,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
             ) {
                 Column {
                     DarkSettingRow(
                         icon = Icons.Outlined.Notifications,
                         iconTint = if (!task.dueTime.isNullOrBlank()) AppColors.AccentBlue else AppColors.TextSecondary,
-                        label = if (!task.dueTime.isNullOrBlank()) "提醒我 · ${task.dueTime}" else "提醒我",
+                        label = if (!task.dueTime.isNullOrBlank()) "提醒我 · ${task.dueDate ?: today} ${task.dueTime}" else "提醒我",
                         labelColor = if (!task.dueTime.isNullOrBlank()) AppColors.AccentBlue else AppColors.TextSecondary,
                         trailingClear = !task.dueTime.isNullOrBlank(),
                         onClear = { onUpdate(task.copy(dueTime = null)) },
-                        onClick = {
-                            val now = LocalTime.now()
-                            val initH = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: now.hour
-                            val initM = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: now.minute
-                            TimePickerDialog(context, { _, h, m ->
-                                val timeStr = String.format(Locale.US, "%02d:%02d", h, m)
-                                val dateStr = task.dueDate ?: today
-                                onUpdate(task.copy(dueDate = dateStr, dueTime = timeStr))
-                            }, initH, initM, true).show()
-                        }
+                        onClick = { showRemindDialog = true }
                     )
                     HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(start = 54.dp))
 
@@ -414,6 +414,85 @@ fun TaskDetailScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showListDialog = false }) { Text("关闭", color = AppColors.AccentBlue) } }
+        )
+    }
+
+    if (showRemindDialog) {
+        val now = LocalTime.now()
+        val inOneHour = now.plusHours(1)
+        val inOneHourDate = if (inOneHour.isBefore(now)) tomorrow else today
+        val inOneHourStr = String.format(Locale.US, "%02d:%02d", inOneHour.hour, inOneHour.minute)
+        AlertDialog(
+            onDismissRequest = { showRemindDialog = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("设置提醒时间", color = AppColors.TextPrimary) },
+            text = {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showRemindDialog = false
+                                onUpdate(task.copy(dueDate = inOneHourDate, dueTime = inOneHourStr))
+                            }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("1 小时后", fontSize = 15.sp, color = AppColors.TextPrimary)
+                        Text(inOneHourStr, fontSize = 14.sp, color = AppColors.TextSecondary)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showRemindDialog = false
+                                val d = if (now.hour >= 20) tomorrow else today
+                                onUpdate(task.copy(dueDate = d, dueTime = "20:00"))
+                            }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(if (now.hour >= 20) "明晚" else "今晚", fontSize = 15.sp, color = AppColors.TextPrimary)
+                        Text("20:00", fontSize = 14.sp, color = AppColors.TextSecondary)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showRemindDialog = false
+                                onUpdate(task.copy(dueDate = tomorrow, dueTime = "09:00"))
+                            }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("明天早上", fontSize = 15.sp, color = AppColors.TextPrimary)
+                        Text("09:00", fontSize = 14.sp, color = AppColors.TextSecondary)
+                    }
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showRemindDialog = false
+                                val baseDate = runCatching { LocalDate.parse(task.dueDate) }.getOrNull() ?: todayDate
+                                val initH = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: now.hour
+                                val initM = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: ((now.minute + 5) % 60)
+                                DatePickerDialog(context, { _, y, mZero, d ->
+                                    val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
+                                    TimePickerDialog(context, { _, h, m ->
+                                        val timeStr = String.format(Locale.US, "%02d:%02d", h, m)
+                                        onUpdate(task.copy(dueDate = pickedDate, dueTime = timeStr))
+                                    }, initH, initM, true).show()
+                                }, baseDate.year, baseDate.monthValue - 1, baseDate.dayOfMonth).show()
+                            }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("选择日期和时间...", fontSize = 15.sp, color = AppColors.AccentBlue, fontWeight = FontWeight.Medium)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRemindDialog = false }) { Text("取消", color = AppColors.TextSecondary) } }
         )
     }
 }

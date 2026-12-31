@@ -94,7 +94,7 @@ fun CalendarTimelineScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
+            .background(AppColors.ListCanvas)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -132,7 +132,7 @@ fun CalendarTimelineScreen(
                         val active = snapMinutes == m
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (active) AppColors.Dialog else Color.Transparent,
+                            color = if (active) AppColors.AccentBlue.copy(alpha = 0.16f) else Color.Transparent,
                             onClick = { snapMinutes = m }
                         ) {
                             Text(
@@ -180,7 +180,7 @@ fun CalendarTimelineScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
-                                    isSelected -> Color.Black
+                                    isSelected -> AppColors.OnAccent
                                     isToday -> AppColors.AccentBlue
                                     else -> AppColors.TextPrimary
                                 }
@@ -214,7 +214,7 @@ fun CalendarTimelineScreen(
                         allDayTasks.forEach { t ->
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = AppColors.Dialog,
+                                color = AppColors.ListCanvas,
                                 onClick = { onOpenTask(t) }
                             ) {
                                 Text(
@@ -281,8 +281,9 @@ fun CalendarTimelineScreen(
                         val accent = if (task.isCompleted) AppColors.TextMuted else if (task.isImportant) AppColors.AccentRose else AppColors.AccentBlue
 
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = AppColors.Surface,
+                            shadowElevation = if (AppColors.IsDark) 0.dp else 1.dp,
                             modifier = Modifier
                                 .padding(start = 60.dp, end = 12.dp)
                                 .fillMaxWidth()
@@ -302,7 +303,7 @@ fun CalendarTimelineScreen(
                                         .clickable { onToggleComplete(task) },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (task.isCompleted) Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(12.dp))
+                                    if (task.isCompleted) Icon(Icons.Default.Check, null, tint = AppColors.OnAccent, modifier = Modifier.size(12.dp))
                                 }
                                 Spacer(Modifier.size(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -341,7 +342,7 @@ fun CalendarTimelineScreen(
             },
             shape = CircleShape,
             containerColor = AppColors.AccentBlue,
-            contentColor = Color.Black,
+            contentColor = AppColors.OnAccent,
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp)
         ) {
             Icon(Icons.Default.Add, contentDescription = "新建日程", modifier = Modifier.size(26.dp))

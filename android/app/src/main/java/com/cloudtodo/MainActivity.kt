@@ -1,13 +1,18 @@
 package com.cloudtodo
 
+import android.Manifest
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,11 +22,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.SentimentSatisfied
@@ -37,7 +45,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,7 +53,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,10 +67,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import com.cloudtodo.data.CloudToDoApi
 import com.cloudtodo.data.ListEntity
 import com.cloudtodo.data.LocalDatabase
@@ -69,25 +81,28 @@ import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.TaskEntity
 import com.cloudtodo.data.TaskStepDto
 import com.cloudtodo.notification.AlarmScheduler
+import com.cloudtodo.notification.ReminderScheduleStatus
 import com.cloudtodo.ui.AppColors
 import com.cloudtodo.ui.AuthScreen
 import com.cloudtodo.ui.CalendarTimelineScreen
 import com.cloudtodo.ui.CloudThemes
+import com.cloudtodo.ui.DarkCloudPalette
 import com.cloudtodo.ui.HomeScreen
+import com.cloudtodo.ui.LightCloudPalette
 import com.cloudtodo.ui.ListDetailScreen
+import com.cloudtodo.ui.LocalCloudColors
 import com.cloudtodo.ui.SelectedDestination
+import com.cloudtodo.ui.SettingsScreen
 import com.cloudtodo.ui.ShareListSheet
 import com.cloudtodo.ui.TaskDetailScreen
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
 import java.util.UUID
 
 private val LIST_ICONS = listOf("📋", "🏠", "🛒", "💼", "📚", "💪", "✈️", "💡", "🎯", "⚡")
+private const val TOKEN_LOADING = "__CLOUDTODO_LOADING__"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,34 +110,67 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AlarmScheduler.ensureChannel(this)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = AppColors.AccentBlue,
-                    onPrimary = Color.Black,
-                    secondary = AppColors.AccentTeal,
-                    background = AppColors.Background,
-                    surface = AppColors.Dialog,
-                    surfaceVariant = AppColors.SurfaceElevated,
-                    onBackground = AppColors.TextPrimary,
-                    onSurface = AppColors.TextPrimary,
-                    onSurfaceVariant = AppColors.TextSecondary,
-                    outline = AppColors.Divider
+            val prefs = remember { ServerPrefs(this) }
+            val themeMode by prefs.themeMode.collectAsState(initial = "system")
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                "dark" -> true
+                "light" -> false
+                else -> systemDark
+            }
+
+            // Keep window background + system bars synchronized to eliminate any light/dark flash
+            LaunchedEffect(isDark) {
+                window.setBackgroundDrawable(
+                    ColorDrawable(if (isDark) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
                 )
-            ) {
-                CloudToDoRoot()
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+
+            val palette = if (isDark) DarkCloudPalette else LightCloudPalette
+            val m3Scheme = if (isDark) {
+                darkColorScheme(
+                    primary = palette.accentBlue,
+                    onPrimary = palette.onAccent,
+                    secondary = palette.accentTeal,
+                    background = palette.background,
+                    surface = palette.dialog,
+                    surfaceVariant = palette.surfaceElevated,
+                    onBackground = palette.textPrimary,
+                    onSurface = palette.textPrimary,
+                    onSurfaceVariant = palette.textSecondary,
+                    outline = palette.divider
+                )
+            } else {
+                lightColorScheme(
+                    primary = palette.accentBlue,
+                    onPrimary = palette.onAccent,
+                    secondary = palette.accentTeal,
+                    background = palette.background,
+                    surface = palette.dialog,
+                    surfaceVariant = palette.surfaceElevated,
+                    onBackground = palette.textPrimary,
+                    onSurface = palette.textPrimary,
+                    onSurfaceVariant = palette.textSecondary,
+                    outline = palette.divider
+                )
+            }
+
+            CompositionLocalProvider(LocalCloudColors provides palette) {
+                MaterialTheme(colorScheme = m3Scheme) {
+                    CloudToDoRoot(
+                        activity = this,
+                        prefs = prefs,
+                        themeMode = themeMode
+                    )
+                }
             }
         }
-    }
-}
-
-private fun localReminderMillis(dueDate: String?, dueTime: String?): Long? {
-    if (dueDate.isNullOrBlank() || dueTime.isNullOrBlank()) return null
-    return try {
-        val d = LocalDate.parse(dueDate)
-        val t = LocalTime.parse(dueTime)
-        LocalDateTime.of(d, t).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    } catch (_: Exception) {
-        null
     }
 }
 
@@ -154,15 +202,18 @@ private fun parseJoinCode(raw: String): String? {
 }
 
 @Composable
-private fun CloudToDoRoot() {
+private fun CloudToDoRoot(
+    activity: ComponentActivity,
+    prefs: ServerPrefs,
+    themeMode: String
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { ServerPrefs(context) }
     val db = remember { LocalDatabase.get(context) }
     val today = remember { LocalDate.now().toString() }
 
     val savedServerUrl by prefs.serverUrl.collectAsState(initial = BuildConfig.DEFAULT_SERVER_URL)
-    val token by prefs.token.collectAsState(initial = null)
+    val tokenState by prefs.token.collectAsState(initial = TOKEN_LOADING)
     val userId by prefs.userId.collectAsState(initial = "")
     val username by prefs.username.collectAsState(initial = "")
     val lists by db.listDao().observeLists().collectAsState(initial = emptyList())
@@ -171,11 +222,12 @@ private fun CloudToDoRoot() {
     var serverInput by remember(savedServerUrl) { mutableStateOf(savedServerUrl) }
     var destination by remember { mutableStateOf<SelectedDestination?>(null) }
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
     var authLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
+    var promptedNotifOnce by remember { mutableStateOf(false) }
 
-    var showSettings by remember { mutableStateOf(false) }
     var showNewListDialog by remember { mutableStateOf(false) }
     var editListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var shareListTarget by remember { mutableStateOf<ListEntity?>(null) }
@@ -186,14 +238,62 @@ private fun CloudToDoRoot() {
     val listNameById = remember(lists) { lists.associate { it.id to it.name } }
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 
-    fun scheduleLocalAlarm(task: TaskEntity) {
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            toast("已开启通知权限，任务将准点提醒")
+        } else {
+            toast("未允许通知权限，可在设置中手动开启")
+        }
+    }
+
+    fun requestNotificationPermissionOrOpenSettings() {
+        if (AlarmScheduler.hasNotificationPermission(context)) {
+            AlarmScheduler.openNotificationSettings(context)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val shouldShow = ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (shouldShow || !promptedNotifOnce) {
+                promptedNotifOnce = true
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                AlarmScheduler.openNotificationSettings(context)
+            }
+        } else {
+            AlarmScheduler.openNotificationSettings(context)
+        }
+    }
+
+    fun scheduleLocalAlarm(task: TaskEntity, notifyUser: Boolean = false) {
         if (task.isCompleted) {
             AlarmScheduler.cancelReminder(context, task.id)
             return
         }
-        val ts = localReminderMillis(task.dueDate, task.dueTime)
+        val ts = AlarmScheduler.computeLocalTriggerMillis(task.dueDate, task.dueTime)
         if (ts != null) {
-            AlarmScheduler.scheduleTaskReminder(context, task.id, task.title, ts)
+            val status = AlarmScheduler.scheduleTaskReminder(context, task.id, task.title, ts)
+            if (notifyUser) {
+                when (status) {
+                    ReminderScheduleStatus.SCHEDULED_EXACT ->
+                        toast("已设提醒：${task.dueDate} ${task.dueTime}")
+                    ReminderScheduleStatus.SCHEDULED_INEXACT ->
+                        toast("已设提醒：${task.dueDate} ${task.dueTime}（建议在设置中开启精确闹钟）")
+                    ReminderScheduleStatus.NO_NOTIFICATION_PERMISSION -> {
+                        toast("已保存提醒，请先允许通知权限")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !promptedNotifOnce) {
+                            promptedNotifOnce = true
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    ReminderScheduleStatus.PAST_TIME ->
+                        toast("提醒时间早于当前时间，请选择未来时间")
+                }
+            }
         } else {
             AlarmScheduler.cancelReminder(context, task.id)
         }
@@ -209,7 +309,7 @@ private fun CloudToDoRoot() {
                 db.listDao().upsertAll(remoteLists)
                 db.taskDao().clearAll()
                 db.taskDao().upsertAll(remoteTasks)
-                remoteTasks.forEach { scheduleLocalAlarm(it) }
+                remoteTasks.forEach { scheduleLocalAlarm(it, notifyUser = false) }
             } catch (_: Exception) {
                 // Keep offline Room cache intact
             } finally {
@@ -218,17 +318,29 @@ private fun CloudToDoRoot() {
         }
     }
 
-    LaunchedEffect(token, savedServerUrl) {
-        val tk = token
-        if (!tk.isNullOrBlank()) syncFromCloud(tk, savedServerUrl)
+    // Request notification permission once after login on Android 13+
+    LaunchedEffect(tokenState) {
+        if (tokenState != TOKEN_LOADING && !tokenState.isNullOrBlank()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !AlarmScheduler.hasNotificationPermission(context) && !promptedNotifOnce) {
+                promptedNotifOnce = true
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(tokenState, savedServerUrl) {
+        val tk = tokenState
+        if (tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
+            syncFromCloud(tk, savedServerUrl)
+        }
     }
 
     val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@rememberLauncherForActivityResult
         if (qrMode == "join") {
             val code = parseJoinCode(raw)
-            val tk = token
-            if (code != null && !tk.isNullOrBlank()) {
+            val tk = tokenState
+            if (code != null && tk != TOKEN_LOADING && !tk.isNullOrBlank()) {
                 scope.launch {
                     runCatching { CloudToDoApi.joinSharedList(savedServerUrl, tk, code) }
                         .onSuccess { joined ->
@@ -272,16 +384,22 @@ private fun CloudToDoRoot() {
         })
     }
 
+    // Prevent flash while DataStore loads saved session (~15ms)
+    if (tokenState == TOKEN_LOADING) {
+        Box(modifier = Modifier.fillMaxSize().background(AppColors.Background))
+        return
+    }
+
     // System back button handling
-    BackHandler(enabled = selectedTaskId != null || destination != null) {
-        if (selectedTaskId != null) {
-            selectedTaskId = null
-        } else {
-            destination = null
+    BackHandler(enabled = showSettings || selectedTaskId != null || destination != null) {
+        when {
+            showSettings -> showSettings = false
+            selectedTaskId != null -> selectedTaskId = null
+            else -> destination = null
         }
     }
 
-    if (token.isNullOrBlank()) {
+    if (tokenState.isNullOrBlank()) {
         AuthScreen(
             serverUrl = serverInput,
             onServerUrlChange = { serverInput = it },
@@ -326,7 +444,7 @@ private fun CloudToDoRoot() {
         return
     }
 
-    val activeToken = token!!
+    val activeToken = tokenState!!
     val activeTask = selectedTaskId?.let { id -> allTasks.find { it.id == id } }
 
     fun handleToggleComplete(task: TaskEntity) {
@@ -334,7 +452,7 @@ private fun CloudToDoRoot() {
         val updated = task.copy(isCompleted = next)
         scope.launch {
             db.taskDao().upsert(updated)
-            scheduleLocalAlarm(updated)
+            scheduleLocalAlarm(updated, notifyUser = false)
             runCatching { CloudToDoApi.toggleComplete(savedServerUrl, activeToken, task.id, next) }
                 .onSuccess { spawned ->
                     if (spawned) {
@@ -347,9 +465,11 @@ private fun CloudToDoRoot() {
     }
 
     fun handleUpdateTask(updated: TaskEntity) {
+        val prev = allTasks.find { it.id == updated.id }
+        val reminderChanged = (prev?.dueDate != updated.dueDate || prev?.dueTime != updated.dueTime) && !updated.dueTime.isNullOrBlank()
         scope.launch {
             db.taskDao().upsert(updated)
-            scheduleLocalAlarm(updated)
+            scheduleLocalAlarm(updated, notifyUser = reminderChanged)
             runCatching { CloudToDoApi.updateTask(savedServerUrl, activeToken, updated) }
                 .onFailure { toast(it.message ?: "保存失败") }
         }
@@ -366,191 +486,236 @@ private fun CloudToDoRoot() {
     }
 
     val screenKey = when {
+        showSettings -> "settings"
         activeTask != null -> "detail"
         destination == null -> "home"
         destination is SelectedDestination.Timeline -> "timeline"
         else -> "list"
     }
 
-    AnimatedContent(
-        targetState = screenKey,
-        transitionSpec = {
-            if (targetState == "home") {
-                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
-            } else {
-                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
-            }
-        },
-        label = "nav"
-    ) { key ->
-        when (key) {
-            "detail" -> {
-                val task = activeTask ?: return@AnimatedContent
-                val parentTitle = when (val d = destination) {
-                    is SelectedDestination.Smart -> d.title
-                    is SelectedDestination.CustomList -> d.list.name
-                    SelectedDestination.Timeline -> "日历时间轴"
-                    null -> "返回"
+    // Solid themed root container prevents raw window flash during navigation transitions
+    Box(modifier = Modifier.fillMaxSize().background(AppColors.Background)) {
+        AnimatedContent(
+            targetState = screenKey,
+            transitionSpec = {
+                if (targetState == "home") {
+                    (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                } else {
+                    (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
                 }
-                TaskDetailScreen(
-                    task = task,
-                    parentTitle = parentTitle,
-                    allLists = lists,
-                    onBack = { selectedTaskId = null },
-                    onUpdate = ::handleUpdateTask,
-                    onToggleComplete = ::handleToggleComplete,
-                    onDelete = ::handleDeleteTask,
-                    onAddStep = { t, stepTitle ->
-                        val tempStep = TaskStepDto("temp-${System.currentTimeMillis()}", stepTitle, false)
-                        val optimisticSteps = t.parseSteps() + tempStep
-                        scope.launch {
-                            db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(optimisticSteps)))
-                            runCatching { CloudToDoApi.addStep(savedServerUrl, activeToken, t.id, stepTitle) }
-                                .onSuccess { realStep ->
-                                    val fixed = optimisticSteps.map { if (it.id == tempStep.id) realStep else it }
-                                    db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(fixed)))
-                                }
-                        }
-                    },
-                    onToggleStep = { t, step ->
-                        val nextDone = !step.isCompleted
-                        val nextSteps = t.parseSteps().map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
-                        scope.launch {
-                            db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
-                            runCatching { CloudToDoApi.toggleStep(savedServerUrl, activeToken, step.id, nextDone) }
-                        }
-                    },
-                    onDeleteStep = { t, step ->
-                        val nextSteps = t.parseSteps().filterNot { it.id == step.id }
-                        scope.launch {
-                            db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
-                            runCatching { CloudToDoApi.deleteStep(savedServerUrl, activeToken, step.id) }
-                        }
-                    }
-                )
-            }
-
-            "timeline" -> {
-                CalendarTimelineScreen(
-                    tasks = allTasks,
-                    listNameById = listNameById,
-                    onBack = { destination = null },
-                    onOpenTask = { selectedTaskId = it.id },
-                    onToggleComplete = ::handleToggleComplete,
-                    onAddTimedTask = { date, time -> pendingTimedCreate = date to time }
-                )
-            }
-
-            "list" -> {
-                val dest = destination ?: return@AnimatedContent
-                val isCustom = dest is SelectedDestination.CustomList
-                val latestList = if (dest is SelectedDestination.CustomList) {
-                    lists.find { it.id == dest.list.id } ?: dest.list
-                } else null
-
-                val title = when (dest) {
-                    is SelectedDestination.Smart -> dest.title
-                    is SelectedDestination.CustomList -> latestList!!.name
-                    else -> ""
-                }
-                val themeKey = when (dest) {
-                    is SelectedDestination.Smart -> dest.theme
-                    is SelectedDestination.CustomList -> latestList!!.themeGradient
-                    else -> "theme-aurora"
-                }
-                val filtered = when (dest) {
-                    is SelectedDestination.Smart -> when (dest.key) {
-                        "myday" -> allTasks.filter { it.myDayDate == today }
-                        "important" -> allTasks.filter { it.isImportant }
-                        else -> allTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
-                    }
-                    is SelectedDestination.CustomList -> allTasks.filter { it.listId == latestList!!.id }
-                    else -> emptyList()
-                }
-
-                ListDetailScreen(
-                    title = title,
-                    subtitle = "$today · ${filtered.count { !it.isCompleted }} 项未完成",
-                    themeKey = themeKey,
-                    isCustomList = isCustom,
-                    isDefaultList = latestList?.isDefault == true,
-                    isShared = latestList?.shareEnabled == true || (latestList?.memberCount ?: 1) > 1,
-                    tasks = filtered,
-                    listNameById = listNameById,
-                    showListNameOnCards = !isCustom,
-                    onBack = { destination = null },
-                    onChangeTheme = { newTheme ->
-                        if (latestList != null) {
+            },
+            label = "nav"
+        ) { key ->
+            when (key) {
+                "settings" -> {
+                    SettingsScreen(
+                        username = username,
+                        serverUrl = savedServerUrl,
+                        themeMode = themeMode,
+                        isSyncing = isSyncing,
+                        onBack = { showSettings = false },
+                        onSelectThemeMode = { mode ->
+                            scope.launch { prefs.saveThemeMode(mode) }
+                        },
+                        onSaveServerUrl = { newUrl ->
                             scope.launch {
-                                db.listDao().upsert(latestList.copy(themeGradient = newTheme))
-                                runCatching { CloudToDoApi.updateList(savedServerUrl, activeToken, latestList.id, theme = newTheme) }
+                                val normalized = newUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+                                serverInput = normalized
+                                prefs.saveServerUrl(normalized)
+                                toast("已保存服务器地址")
+                                syncFromCloud(activeToken, normalized)
                             }
-                        }
-                    },
-                    onOpenShare = {
-                        if (latestList != null) shareListTarget = latestList
-                    },
-                    onRenameList = {
-                        if (latestList != null) editListTarget = latestList
-                    },
-                    onDeleteList = {
-                        if (latestList != null) {
+                        },
+                        onScanServerQr = ::launchServerQr,
+                        onSyncNow = {
+                            syncFromCloud(activeToken, savedServerUrl)
+                            toast("正在同步云端数据...")
+                        },
+                        onRequestNotificationPermission = ::requestNotificationPermissionOrOpenSettings,
+                        onLogout = {
                             scope.launch {
-                                db.listDao().deleteById(latestList.id)
+                                prefs.saveSession(null)
+                                db.listDao().clearAll()
+                                db.taskDao().clearAll()
+                                showSettings = false
                                 destination = null
-                                runCatching { CloudToDoApi.deleteList(savedServerUrl, activeToken, latestList.id) }
-                                    .onSuccess { toast("已删除清单「${latestList.name}」") }
-                                    .onFailure { toast(it.message ?: "删除失败") }
+                                selectedTaskId = null
+                            }
+                        },
+                        onToast = ::toast
+                    )
+                }
+
+                "detail" -> {
+                    val task = activeTask ?: return@AnimatedContent
+                    val parentTitle = when (val d = destination) {
+                        is SelectedDestination.Smart -> d.title
+                        is SelectedDestination.CustomList -> d.list.name
+                        SelectedDestination.Timeline -> "日历时间轴"
+                        null -> "返回"
+                    }
+                    TaskDetailScreen(
+                        task = task,
+                        parentTitle = parentTitle,
+                        allLists = lists,
+                        onBack = { selectedTaskId = null },
+                        onUpdate = ::handleUpdateTask,
+                        onToggleComplete = ::handleToggleComplete,
+                        onDelete = ::handleDeleteTask,
+                        onAddStep = { t, stepTitle ->
+                            val tempStep = TaskStepDto("temp-${System.currentTimeMillis()}", stepTitle, false)
+                            val optimisticSteps = t.parseSteps() + tempStep
+                            scope.launch {
+                                db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(optimisticSteps)))
+                                runCatching { CloudToDoApi.addStep(savedServerUrl, activeToken, t.id, stepTitle) }
+                                    .onSuccess { realStep ->
+                                        val fixed = optimisticSteps.map { if (it.id == tempStep.id) realStep else it }
+                                        db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(fixed)))
+                                    }
+                            }
+                        },
+                        onToggleStep = { t, step ->
+                            val nextDone = !step.isCompleted
+                            val nextSteps = t.parseSteps().map { if (it.id == step.id) it.copy(isCompleted = nextDone) else it }
+                            scope.launch {
+                                db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
+                                runCatching { CloudToDoApi.toggleStep(savedServerUrl, activeToken, step.id, nextDone) }
+                            }
+                        },
+                        onDeleteStep = { t, step ->
+                            val nextSteps = t.parseSteps().filterNot { it.id == step.id }
+                            scope.launch {
+                                db.taskDao().upsert(t.copy(stepsJson = TaskEntity.encodeSteps(nextSteps)))
+                                runCatching { CloudToDoApi.deleteStep(savedServerUrl, activeToken, step.id) }
                             }
                         }
-                    },
-                    onAddTask = { newTitle, dueDate, dueTime, recurrence ->
-                        scope.launch {
-                            val defaultId = lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "default"
-                            val targetListId = latestList?.id ?: defaultId
-                            val item = TaskEntity(
-                                id = UUID.randomUUID().toString(),
-                                listId = targetListId,
-                                title = newTitle,
-                                isImportant = dest is SelectedDestination.Smart && dest.key == "important",
-                                myDayDate = if (dest is SelectedDestination.Smart && dest.key == "myday") today else null,
-                                dueDate = dueDate ?: if (dest is SelectedDestination.Smart && dest.key == "planned") today else null,
-                                dueTime = dueTime,
-                                recurrenceRule = recurrence,
-                                creatorUsername = username,
-                                syncStatus = "PENDING_PUSH"
-                            )
-                            db.taskDao().upsert(item)
-                            scheduleLocalAlarm(item)
-                            runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
-                                .onFailure { toast(it.message ?: "已本地保存，稍后重试同步") }
-                        }
-                    },
-                    onToggleComplete = ::handleToggleComplete,
-                    onToggleImportant = { task -> handleUpdateTask(task.copy(isImportant = !task.isImportant)) },
-                    onOpenTaskDetail = { selectedTaskId = it.id },
-                    onDeleteTask = ::handleDeleteTask
-                )
-            }
+                    )
+                }
 
-            else -> {
-                HomeScreen(
-                    username = username,
-                    serverUrl = savedServerUrl,
-                    lists = lists,
-                    tasks = allTasks,
-                    isSyncing = isSyncing,
-                    onRefresh = { syncFromCloud(activeToken, savedServerUrl) },
-                    onOpenSettings = {
-                        serverInput = savedServerUrl
-                        showSettings = true
-                    },
-                    onOpenDestination = { destination = it },
-                    onOpenTask = { selectedTaskId = it.id },
-                    onCreateList = { showNewListDialog = true },
-                    onJoinSharedList = { showJoinDialog = true },
-                    onScanToJoin = ::launchJoinQr
-                )
+                "timeline" -> {
+                    CalendarTimelineScreen(
+                        tasks = allTasks,
+                        listNameById = listNameById,
+                        onBack = { destination = null },
+                        onOpenTask = { selectedTaskId = it.id },
+                        onToggleComplete = ::handleToggleComplete,
+                        onAddTimedTask = { date, time -> pendingTimedCreate = date to time }
+                    )
+                }
+
+                "list" -> {
+                    val dest = destination ?: return@AnimatedContent
+                    val isCustom = dest is SelectedDestination.CustomList
+                    val latestList = if (dest is SelectedDestination.CustomList) {
+                        lists.find { it.id == dest.list.id } ?: dest.list
+                    } else null
+
+                    val title = when (dest) {
+                        is SelectedDestination.Smart -> dest.title
+                        is SelectedDestination.CustomList -> latestList!!.name
+                        else -> ""
+                    }
+                    val themeKey = when (dest) {
+                        is SelectedDestination.Smart -> dest.theme
+                        is SelectedDestination.CustomList -> latestList!!.themeGradient
+                        else -> "theme-aurora"
+                    }
+                    val filtered = when (dest) {
+                        is SelectedDestination.Smart -> when (dest.key) {
+                            "myday" -> allTasks.filter { it.myDayDate == today }
+                            "important" -> allTasks.filter { it.isImportant }
+                            else -> allTasks.filter { !it.dueDate.isNullOrBlank() || it.recurrenceRule != "none" }
+                        }
+                        is SelectedDestination.CustomList -> allTasks.filter { it.listId == latestList!!.id }
+                        else -> emptyList()
+                    }
+
+                    ListDetailScreen(
+                        title = title,
+                        subtitle = "$today · ${filtered.count { !it.isCompleted }} 项未完成",
+                        themeKey = themeKey,
+                        isCustomList = isCustom,
+                        isDefaultList = latestList?.isDefault == true,
+                        isShared = latestList?.shareEnabled == true || (latestList?.memberCount ?: 1) > 1,
+                        tasks = filtered,
+                        listNameById = listNameById,
+                        showListNameOnCards = !isCustom,
+                        onBack = { destination = null },
+                        onChangeTheme = { newTheme ->
+                            if (latestList != null) {
+                                scope.launch {
+                                    db.listDao().upsert(latestList.copy(themeGradient = newTheme))
+                                    runCatching { CloudToDoApi.updateList(savedServerUrl, activeToken, latestList.id, theme = newTheme) }
+                                }
+                            }
+                        },
+                        onOpenShare = {
+                            if (latestList != null) shareListTarget = latestList
+                        },
+                        onRenameList = {
+                            if (latestList != null) editListTarget = latestList
+                        },
+                        onDeleteList = {
+                            if (latestList != null) {
+                                scope.launch {
+                                    db.listDao().deleteById(latestList.id)
+                                    destination = null
+                                    runCatching { CloudToDoApi.deleteList(savedServerUrl, activeToken, latestList.id) }
+                                        .onSuccess { toast("已删除清单「${latestList.name}」") }
+                                        .onFailure { toast(it.message ?: "删除失败") }
+                                }
+                            }
+                        },
+                        onAddTask = { newTitle, dueDate, dueTime, recurrence ->
+                            scope.launch {
+                                val defaultId = lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "default"
+                                val targetListId = latestList?.id ?: defaultId
+                                val item = TaskEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    listId = targetListId,
+                                    title = newTitle,
+                                    isImportant = dest is SelectedDestination.Smart && dest.key == "important",
+                                    myDayDate = if (dest is SelectedDestination.Smart && dest.key == "myday") today else null,
+                                    dueDate = dueDate ?: if (dest is SelectedDestination.Smart && dest.key == "planned") today else null,
+                                    dueTime = dueTime,
+                                    recurrenceRule = recurrence,
+                                    creatorUsername = username,
+                                    syncStatus = "PENDING_PUSH"
+                                )
+                                db.taskDao().upsert(item)
+                                scheduleLocalAlarm(item, notifyUser = !dueTime.isNullOrBlank())
+                                runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
+                                    .onFailure { toast(it.message ?: "已本地保存，稍后重试同步") }
+                            }
+                        },
+                        onToggleComplete = ::handleToggleComplete,
+                        onToggleImportant = { task -> handleUpdateTask(task.copy(isImportant = !task.isImportant)) },
+                        onOpenTaskDetail = { selectedTaskId = it.id },
+                        onDeleteTask = ::handleDeleteTask
+                    )
+                }
+
+                else -> {
+                    HomeScreen(
+                        username = username,
+                        serverUrl = savedServerUrl,
+                        lists = lists,
+                        tasks = allTasks,
+                        isSyncing = isSyncing,
+                        onRefresh = { syncFromCloud(activeToken, savedServerUrl) },
+                        onOpenSettings = {
+                            serverInput = savedServerUrl
+                            showSettings = true
+                        },
+                        onOpenDestination = { destination = it },
+                        onOpenTask = { selectedTaskId = it.id },
+                        onToggleComplete = ::handleToggleComplete,
+                        onToggleImportant = { task -> handleUpdateTask(task.copy(isImportant = !task.isImportant)) },
+                        onCreateList = { showNewListDialog = true },
+                        onJoinSharedList = { showJoinDialog = true },
+                        onScanToJoin = ::launchJoinQr
+                    )
+                }
             }
         }
     }
@@ -599,12 +764,12 @@ private fun CloudToDoRoot() {
                             val active = pickedListId == l.id
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (active) AppColors.AccentBlue else AppColors.SurfaceElevated,
+                                color = if (active) AppColors.AccentBlue else AppColors.ListCanvas,
                                 onClick = { pickedListId = l.id }
                             ) {
                                 Text(
                                     "${l.icon} ${l.name}",
-                                    color = if (active) Color.Black else AppColors.TextPrimary,
+                                    color = if (active) AppColors.OnAccent else AppColors.TextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -629,7 +794,7 @@ private fun CloudToDoRoot() {
                         )
                         scope.launch {
                             db.taskDao().upsert(item)
-                            scheduleLocalAlarm(item)
+                            scheduleLocalAlarm(item, notifyUser = true)
                             runCatching { CloudToDoApi.createTask(savedServerUrl, activeToken, item) }
                         }
                         pendingTimedCreate = null
@@ -639,82 +804,6 @@ private fun CloudToDoRoot() {
             dismissButton = {
                 TextButton(onClick = { pendingTimedCreate = null }) {
                     Text("取消", color = AppColors.TextSecondary)
-                }
-            }
-        )
-    }
-
-    if (showSettings) {
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            containerColor = AppColors.Dialog,
-            title = { Text("设置", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = serverInput,
-                        onValueChange = { serverInput = it },
-                        label = { Text("Worker 服务器地址", color = AppColors.TextSecondary) },
-                        singleLine = true,
-                        trailingIcon = {
-                            IconButton(onClick = ::launchServerQr) {
-                                Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码", tint = AppColors.AccentBlue)
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AppColors.AccentBlue,
-                            unfocusedBorderColor = AppColors.Divider,
-                            focusedTextColor = AppColors.TextPrimary,
-                            unfocusedTextColor = AppColors.TextPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { AlarmScheduler.sendTestNotification(context) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("测试提醒", color = AppColors.TextPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    val ok = CloudToDoApi.health(serverInput)
-                                    toast(if (ok) "服务器连接正常" else "无法连接服务器")
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) { Text("测速", color = AppColors.TextPrimary) }
-                    }
-                    TextButton(onClick = {
-                        scope.launch {
-                            prefs.saveSession(null)
-                            db.listDao().clearAll()
-                            db.taskDao().clearAll()
-                            showSettings = false
-                            destination = null
-                            selectedTaskId = null
-                        }
-                    }) {
-                        Text("退出登录", color = AppColors.Danger)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        prefs.saveServerUrl(serverInput)
-                        showSettings = false
-                        toast("已保存服务器地址")
-                    }
-                }) { Text("保存", color = AppColors.AccentBlue, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSettings = false }) {
-                    Text("关闭", color = AppColors.TextSecondary)
                 }
             }
         )
@@ -755,15 +844,12 @@ private fun CloudToDoRoot() {
                             }
                         }
                         Spacer(modifier = Modifier.width(6.dp))
-                        androidx.compose.foundation.text.BasicTextField(
+                        BasicTextField(
                             value = name,
                             onValueChange = { name = it },
                             singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                color = AppColors.TextPrimary,
-                                fontSize = 16.sp
-                            ),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(activeAccent),
+                            textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                            cursorBrush = SolidColor(activeAccent),
                             modifier = Modifier.weight(1f),
                             decorationBox = { innerTextField ->
                                 Column {
@@ -792,7 +878,7 @@ private fun CloudToDoRoot() {
                             LIST_ICONS.forEach { ic ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (icon == ic) AppColors.SurfaceElevated else Color.Transparent,
+                                    color = if (icon == ic) AppColors.ListCanvas else Color.Transparent,
                                     modifier = Modifier.clickable {
                                         icon = ic
                                         showEmojiPicker = false
@@ -804,7 +890,6 @@ private fun CloudToDoRoot() {
                         }
                     }
 
-                    // 7 muted circular theme color dots with white center dot on selected
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -843,13 +928,7 @@ private fun CloudToDoRoot() {
                         if (trimmed.isNotEmpty()) {
                             scope.launch {
                                 runCatching {
-                                    CloudToDoApi.createList(
-                                        savedServerUrl,
-                                        activeToken,
-                                        trimmed,
-                                        icon,
-                                        selectedTheme
-                                    )
+                                    CloudToDoApi.createList(savedServerUrl, activeToken, trimmed, icon, selectedTheme)
                                 }
                                 syncFromCloud(activeToken, savedServerUrl)
                                 showNewListDialog = false
@@ -887,7 +966,7 @@ private fun CloudToDoRoot() {
                         LIST_ICONS.forEach { ic ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (icon == ic) AppColors.SurfaceElevated else Color.Transparent,
+                                color = if (icon == ic) AppColors.ListCanvas else Color.Transparent,
                                 modifier = Modifier.clickable { icon = ic }
                             ) { Text(ic, fontSize = 18.sp, modifier = Modifier.padding(8.dp)) }
                         }
@@ -1000,7 +1079,7 @@ private fun CloudToDoRoot() {
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = AppColors.OnAccent),
                     shape = RoundedCornerShape(8.dp),
                     onClick = {
                         scope.launch {

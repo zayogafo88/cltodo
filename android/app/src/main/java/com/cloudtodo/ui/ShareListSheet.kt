@@ -210,8 +210,8 @@ fun ShareListSheet(
                     )
                     if (isOwner) {
                         Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0096E6)),
-                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = AppColors.OnAccent),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 scope.launch {
@@ -228,7 +228,7 @@ fun ShareListSheet(
                         ) {
                             Icon(Icons.Outlined.Share, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
-                            Text("邀请方式...（生成 6 位码）", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            Text("邀请方式...（生成 6 位码）", fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Text(

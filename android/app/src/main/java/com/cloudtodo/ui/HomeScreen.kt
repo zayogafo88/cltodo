@@ -1,6 +1,7 @@
 package com.cloudtodo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
@@ -47,8 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.ListEntity
@@ -72,11 +78,14 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenDestination: (SelectedDestination) -> Unit,
     onOpenTask: (TaskEntity) -> Unit,
+    onToggleComplete: (TaskEntity) -> Unit,
+    onToggleImportant: (TaskEntity) -> Unit,
     onCreateList: () -> Unit,
     onJoinSharedList: () -> Unit,
     onScanToJoin: () -> Unit
 ) {
     val today = remember { LocalDate.now().toString() }
+    val haptic = LocalHapticFeedback.current
     val myDayCount = tasks.count { !it.isCompleted && it.myDayDate == today }
     val importantCount = tasks.count { !it.isCompleted && it.isImportant }
     val plannedCount = tasks.count { !it.isCompleted && (!it.dueDate.isNullOrBlank() || it.recurrenceRule != "none") }
@@ -124,8 +133,9 @@ fun HomeScreen(
                     Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = AppColors.TextSecondary)
                 }
             }
+            HorizontalDivider(color = AppColors.Divider)
         } else {
-            // Exact Microsoft To Do dark top header
+            // Top header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -136,7 +146,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(AppColors.AccentBlue.copy(alpha = 0.25f))
+                        .background(AppColors.AccentBlue.copy(alpha = 0.2f))
                         .clickable { onRefresh() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -182,20 +192,39 @@ fun HomeScreen(
                     }
                 } else {
                     items(matched, key = { it.id }) { task ->
-                        val steps = task.parseSteps()
+                        val steps = remember(task.stepsJson) { task.parseSteps() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(AppColors.Surface)
                                 .clickable { onOpenTask(task) }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                                .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Checkable completion circle in search results
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(if (task.isCompleted) AppColors.AccentBlue else Color.Transparent)
+                                    .border(1.5.dp, if (task.isCompleted) AppColors.AccentBlue else AppColors.TextSecondary, CircleShape)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleComplete(task)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (task.isCompleted) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = AppColors.OnAccent, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            Spacer(Modifier.size(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = task.title,
                                     fontSize = 15.sp,
-                                    color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary
+                                    color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
+                                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
                                 )
                                 val meta = buildList {
                                     lists.find { it.id == task.listId }?.let { add(it.name) }
@@ -205,6 +234,20 @@ fun HomeScreen(
                                 if (meta.isNotEmpty()) {
                                     Text(meta.joinToString(" · "), fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
                                 }
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleImportant(task)
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (task.isImportant) Icons.Default.Star else Icons.Outlined.StarOutline,
+                                    contentDescription = "重要",
+                                    tint = if (task.isImportant) AppColors.AccentBlue else AppColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                         HorizontalDivider(color = AppColors.Divider, thickness = 0.8.dp)
@@ -216,7 +259,7 @@ fun HomeScreen(
                 item {
                     DarkDirectoryRow(
                         icon = Icons.Outlined.WbSunny,
-                        iconTint = Color(0xFFD1D5DB),
+                        iconTint = if (AppColors.IsDark) Color(0xFFD1D5DB) else Color(0xFF4B5563),
                         title = "我的一天",
                         count = myDayCount,
                         onClick = { onOpenDestination(SelectedDestination.Smart("myday", "我的一天", "theme-aurora")) }

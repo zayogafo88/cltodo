@@ -90,7 +90,7 @@ fun AuthScreen(
                 modifier = Modifier.size(56.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(30.dp))
+                    Icon(Icons.Default.Check, contentDescription = null, tint = AppColors.OnAccent, modifier = Modifier.size(30.dp))
                 }
             }
             Text("CloudToDo", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary)
@@ -101,12 +101,13 @@ fun AuthScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AppColors.Surface, RoundedCornerShape(10.dp))
+                    .background(AppColors.ListCanvas, RoundedCornerShape(10.dp))
                     .padding(4.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = if (!isRegister) AppColors.Dialog else Color.Transparent,
+                    shadowElevation = if (!isRegister && !AppColors.IsDark) 1.dp else 0.dp,
                     modifier = Modifier.weight(1f),
                     onClick = { isRegister = false }
                 ) {
@@ -117,6 +118,7 @@ fun AuthScreen(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = if (isRegister) AppColors.Dialog else Color.Transparent,
+                    shadowElevation = if (isRegister && !AppColors.IsDark) 1.dp else 0.dp,
                     modifier = Modifier.weight(1f),
                     onClick = { isRegister = true }
                 ) {
@@ -181,7 +183,7 @@ fun AuthScreen(
             )
 
             if (!errorMessage.isNullOrBlank()) {
-                Surface(color = Color(0xFF2B1416), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = AppColors.ErrorBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Text(errorMessage, color = AppColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
                 }
             }
@@ -193,11 +195,11 @@ fun AuthScreen(
                 },
                 enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = AppColors.OnAccent),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(color = AppColors.OnAccent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
                     Text(if (isRegister) "注册并登录" else "登录 CloudToDo", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }

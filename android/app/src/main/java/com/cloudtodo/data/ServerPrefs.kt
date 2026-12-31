@@ -19,6 +19,7 @@ class ServerPrefs(private val context: Context) {
     private val keyUsername = stringPreferencesKey("username")
     private val keySyncCursor = longPreferencesKey("sync_cursor")
     private val keyFontScale = floatPreferencesKey("font_scale")
+    private val keyThemeMode = stringPreferencesKey("theme_mode")
 
     val serverUrl: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[keyServerUrl]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
@@ -29,6 +30,8 @@ class ServerPrefs(private val context: Context) {
     val username: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyUsername] ?: "" }
     val syncCursor: Flow<Long> = context.dataStore.data.map { prefs -> prefs[keySyncCursor] ?: 0L }
     val fontScale: Flow<Float> = context.dataStore.data.map { prefs -> prefs[keyFontScale] ?: 1.05f }
+    /** "system" | "light" | "dark" */
+    val themeMode: Flow<String> = context.dataStore.data.map { prefs -> prefs[keyThemeMode] ?: "system" }
 
     suspend fun saveServerUrl(url: String) {
         val normalized = url.trim().trimEnd('/')
@@ -55,5 +58,10 @@ class ServerPrefs(private val context: Context) {
 
     suspend fun saveFontScale(scale: Float) {
         context.dataStore.edit { it[keyFontScale] = scale.coerceIn(0.9f, 1.3f) }
+    }
+
+    suspend fun saveThemeMode(mode: String) {
+        val safe = if (mode in setOf("system", "light", "dark")) mode else "system"
+        context.dataStore.edit { it[keyThemeMode] = safe }
     }
 }
