@@ -3,6 +3,7 @@ import { ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronU
 import { apiFetch } from '../api/client.ts';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
 import { playTaskCompleteSound } from '../utils/sound.ts';
+import { usePrefs, weekStartDay } from '../utils/prefs.ts';
 
 type Props = {
   lists: TodoList[];
@@ -68,6 +69,7 @@ function computeOverlapLayout(tasks: TaskItem[]): Record<string, { col: number; 
 }
 
 export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast }: Props) {
+  const prefs = usePrefs();
   const todayStr = localTodayString();
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [viewYear, setViewYear] = useState(() => Number(todayStr.slice(0, 4)));
@@ -179,13 +181,13 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1);
-    const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
+    const startOffset = (firstDay.getDay() - weekStartDay(prefs.startOfWeek) + 7) % 7;
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
     const cells: Array<{ day: number | null; dateStr: string }> = [];
     for (let i = 0; i < startOffset; i++) cells.push({ day: null, dateStr: `empty-${i}` });
     for (let d = 1; d <= daysInMonth; d++) cells.push({ day: d, dateStr: formatDateKey(viewYear, viewMonth, d) });
     return cells;
-  }, [viewYear, viewMonth]);
+  }, [viewYear, viewMonth, prefs.startOfWeek]);
 
   const allDayTasks = useMemo(() => dayTasks.filter((t) => !t.due_time), [dayTasks]);
   const timedTasks = useMemo(() => dayTasks.filter((t) => Boolean(t.due_time)), [dayTasks]);
@@ -253,7 +255,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   async function handleToggleStep(step: TaskStep) {
     const nextCompleted = step.is_completed ? 0 : 1;
-    if (nextCompleted === 1) playTaskCompleteSound();
+    if (nextCompleted === 1 && prefs.playSoundOnComplete) playTaskCompleteSound();
     setFormSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, is_completed: nextCompleted } : s)));
     if (editingTask && !step.id.startsWith('temp-')) {
       await apiFetch(`/api/v1/tasks/steps/${step.id}`, {
@@ -345,7 +347,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
   async function toggleComplete(taskId: string) {
     const target = dayTasks.find((t) => t.id === taskId);
-    if (target && !target.is_completed) playTaskCompleteSound();
+    if (target && !target.is_completed && prefs.playSoundOnComplete) playTaskCompleteSound();
     const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, { method: 'POST' });
     if (res.nextTask) onToast('已完成重复任务，已自动生成下一期');
     await Promise.all([loadDayTasks(), loadMonthBadges()]);
@@ -696,7 +698,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
           </div>
 
           <div className="grid grid-cols-7 text-center text-xs font-semibold text-slate-400">
-            <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+            {(weekStartDay(prefs.startOfWeek) === 1 ? ['一','二','三','四','五','六','日'] : ['日','一','二','三','四','五','六']).map((w) => <div key={w}>{w}</div>)}
           </div>
 
           <div className="grid grid-cols-7 gap-1.5">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUp,
+  ArrowUpDown,
   Calendar,
   Check,
   ChevronDown,
@@ -42,6 +42,12 @@ import { CalendarTimelineView } from './views/CalendarTimelineView.tsx';
 import { TaskDrawer } from './components/TaskDrawer.tsx';
 import { ShareModal } from './components/ShareModal.tsx';
 import { playTaskCompleteSound } from './utils/sound.ts';
+import { QuickAddBar, type QuickRemind } from './components/QuickAddBar.tsx';
+import { SettingsModal } from './components/SettingsModal.tsx';
+import { ListMenuSheet } from './components/ListMenuSheet.tsx';
+import { parseDateText } from './utils/dateTextParser.ts';
+import { SORT_LABELS, getSort, setSort, usePrefs, type SortPref } from './utils/prefs.ts';
+import type { RecurrenceRule } from './types.ts';
 
 type Mode =
   | { type: 'smart'; key: SmartViewKey }
@@ -58,27 +64,6 @@ const SMART_META: Record<SmartViewKey, { name: string; icon: string; theme: stri
 };
 
 const LIST_ICON_CHOICES = ['📋', '🏠', '🛒', '💼', '📚', '💪', '✈️', '💡', '🎯', '🎵', '🍔', '⚡'];
-
-function quickTimePreset(preset: 'today14' | 'tonight19' | 'tomorrow09' | 'plus1h'): {
-  date: string;
-  time: string;
-  label: string;
-} {
-  const now = new Date();
-  const fmtDate = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const fmtTime = (d: Date) =>
-    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-
-  if (preset === 'today14') return { date: fmtDate(now), time: '14:00', label: '今天 14:00' };
-  if (preset === 'tonight19') return { date: fmtDate(now), time: '19:00', label: '今晚 19:00' };
-  if (preset === 'tomorrow09') {
-    const t = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    return { date: fmtDate(t), time: '09:00', label: '明天 09:00' };
-  }
-  const p1 = new Date(now.getTime() + 60 * 60 * 1000);
-  return { date: fmtDate(p1), time: fmtTime(p1), label: '1 小时后' };
-}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -119,7 +104,12 @@ export default function App() {
   const [completedOpen, setCompletedOpen] = useState(true);
 
   const [quickTitle, setQuickTitle] = useState('');
-  const [quickPreset, setQuickPreset] = useState<{ date: string; time: string; label: string } | null>(null);
+  const [quickDue, setQuickDue] = useState<string | null>(null);
+  const [quickRemind, setQuickRemind] = useState<QuickRemind | null>(null);
+  const [quickRepeat, setQuickRepeat] = useState<RecurrenceRule>('none');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [listMenuOpen, setListMenuOpen] = useState(false);
+  const prefs = usePrefs();
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
   const desktopQuickInputRef = useRef<HTMLInputElement | null>(null);
   const mobileQuickInputRef = useRef<HTMLInputElement | null>(null);
@@ -213,7 +203,7 @@ export default function App() {
     const today = localTodayString();
     const [listsRes, countsRes, groupsRes] = await Promise.all([
       apiFetch<{ lists: TodoList[] }>('/api/v1/lists'),
-      apiFetch<SmartCounts>(`/api/v1/tasks/smart-counts?today=${today}`),
+      apiFetch<SmartCounts>(`/api/v1/tasks/smart-counts?today=${today}${prefs.showDueTodayInMyDay ? '&dueToday=1' : ''}`),
       apiFetch<{ groups: ListGroup[] }>('/api/v1/groups').catch(() => ({ groups: [] as ListGroup[] })),
     ]);
     setLists(listsRes.lists);
@@ -222,13 +212,13 @@ export default function App() {
     localStorage.setItem('cloudtodo_cache_lists', JSON.stringify(listsRes.lists));
     localStorage.setItem('cloudtodo_cache_counts', JSON.stringify(countsRes));
     localStorage.setItem('cloudtodo_cache_groups', JSON.stringify(groupsRes.groups));
-  }, [user]);
+  }, [user, prefs.showDueTodayInMyDay]);
 
   const fetchTasks = useCallback(async () => {
     if (!user) return;
     const today = localTodayString();
     const q = search.trim();
-    let qs = `today=${today}`;
+    let qs = `today=${today}${prefs.showDueTodayInMyDay ? '&dueToday=1' : ''}`;
     if (q) {
       qs += `&q=${encodeURIComponent(q)}`;
     } else if (mode.type === 'smart') {
@@ -240,7 +230,7 @@ export default function App() {
     }
     const res = await apiFetch<{ tasks: TaskItem[] }>(`/api/v1/tasks?${qs}`);
     setTasks(res.tasks);
-  }, [user, mode, search]);
+  }, [user, mode, search, prefs.showDueTodayInMyDay]);
 
   useEffect(() => {
     if (user) fetchCountsAndLists().catch(() => {});
@@ -298,22 +288,56 @@ export default function App() {
     [tasks, selectedTaskId]
   );
 
-  const pendingTasks = useMemo(() => tasks.filter((t) => !t.is_completed), [tasks]);
+  const sortKeyId = mode.type === 'list' ? mode.id : mode.type === 'smart' ? mode.key : '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sortPref: SortPref | null = useMemo(() => (sortKeyId ? getSort(sortKeyId) : null), [sortKeyId, prefs, listMenuOpen]);
+  const pendingTasks = useMemo(() => {
+    const arr = tasks.filter((t) => !t.is_completed);
+    const created = (t: TaskItem) => t.created_at ?? 0;
+    let cmp: (a: TaskItem, b: TaskItem) => number;
+    if (sortPref) {
+      const dir = sortPref.asc ? 1 : -1;
+      const k = sortPref.key;
+      cmp = (a, b) => {
+        let r = 0;
+        if (k === 'importance') r = (a.is_important ? 1 : 0) - (b.is_important ? 1 : 0);
+        else if (k === 'due') r = (a.due_date ? `${a.due_date} ${a.due_time ?? ''}` : '\uffff').localeCompare(b.due_date ? `${b.due_date} ${b.due_time ?? ''}` : '\uffff');
+        else if (k === 'myday') r = (a.my_day_date || a.effective_my_day_date ? 1 : 0) - (b.my_day_date || b.effective_my_day_date ? 1 : 0);
+        else if (k === 'alpha') r = a.title.localeCompare(b.title, 'zh');
+        else r = created(a) - created(b);
+        return r * dir;
+      };
+      return [...arr].sort(cmp);
+    }
+    if (!prefs.addTaskAtTop) arr.sort((a, b) => created(a) - created(b));
+    else arr.sort((a, b) => created(b) - created(a));
+    if (prefs.moveStarredToTop) arr.sort((a, b) => (b.is_important ? 1 : 0) - (a.is_important ? 1 : 0));
+    return arr;
+  }, [tasks, sortPref, prefs.addTaskAtTop, prefs.moveStarredToTop]);
   const completedTasks = useMemo(() => tasks.filter((t) => Boolean(t.is_completed)), [tasks]);
 
   // --- Optimistic 0ms Handlers (Background API Sync + Rollback on Failure) ---
 
   async function handleAddTask() {
-    const title = quickTitle.trim();
+    let title = quickTitle.trim();
     if (!title || !user) return;
     const today = localTodayString();
+    let parsedDate: string | null = null;
+    let parsedTime: string | null = null;
+    if (prefs.detectDateInTitle) {
+      const r = parseDateText(title);
+      parsedDate = r.date;
+      parsedTime = r.time;
+      if (prefs.removeDateFromTitle && (r.date || r.time)) title = r.cleanedTitle;
+    }
     const defaultList = lists.find((l) => l.is_default);
     const targetListId = mode.type === 'list' ? mode.id : defaultList?.id || '';
     const tempId = `temp-${Date.now()}`;
     const isImportant = mode.type === 'smart' && mode.key === 'important';
     const myDayDate = mode.type === 'smart' && mode.key === 'myday' ? today : null;
-    const dueDate = quickPreset?.date ?? (mode.type === 'smart' && mode.key === 'planned' ? today : null);
-    const dueTime = quickPreset?.time ?? null;
+    const dueDate = quickRemind?.date ?? quickDue ?? parsedDate ?? (mode.type === 'smart' && mode.key === 'planned' ? today : null);
+    const dueTime = quickRemind?.time ?? (quickRemind || quickDue ? null : parsedTime);
+    const repeatRule = quickRepeat;
 
     const optimistic: TaskItem = {
       id: tempId,
@@ -331,13 +355,16 @@ export default function App() {
       due_time: dueTime,
       duration_minutes: 60,
       reminder_at: null,
-      recurrence_rule: 'none',
+      recurrence_rule: repeatRule,
+      created_at: Date.now(),
       steps: [],
     };
 
     setQuickTitle('');
-    setQuickPreset(null);
-    setTasks((prev) => [optimistic, ...prev]);
+    setQuickDue(null);
+    setQuickRemind(null);
+    setQuickRepeat('none');
+    setTasks((prev) => (prefs.addTaskAtTop ? [optimistic, ...prev] : [...prev, optimistic]));
 
     try {
       const res = await apiFetch<{ task: TaskItem }>('/api/v1/tasks', {
@@ -349,6 +376,7 @@ export default function App() {
           my_day_date: myDayDate,
           due_date: dueDate,
           due_time: dueTime,
+          recurrence_rule: repeatRule,
         }),
       });
       setTasks((prev) => prev.map((t) => (t.id === tempId ? res.task : t)));
@@ -364,7 +392,7 @@ export default function App() {
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
     const nextCompleted = target.is_completed ? 0 : 1;
-    if (nextCompleted === 1) playTaskCompleteSound();
+    if (nextCompleted === 1 && prefs.playSoundOnComplete) playTaskCompleteSound();
 
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, is_completed: nextCompleted } : t))
@@ -404,6 +432,7 @@ export default function App() {
   }
 
   async function handleDeleteTask(taskId: string) {
+    if (prefs.confirmBeforeDelete && !window.confirm('确定删除此任务？')) return;
     const prevTasks = tasks;
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
     if (selectedTaskId === taskId) setSelectedTaskId(null);
@@ -813,6 +842,14 @@ export default function App() {
                 <>
                   <div onClick={() => setGearOpen(false)} className="fixed inset-0 z-40" />
                   <div className="fixed left-3 top-16 w-[min(260px,calc(100vw-24px))] max-h-[calc(100vh-80px)] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-2xl p-2.5 z-50 space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setGearOpen(false); setSettingsOpen(true); }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition"
+                    >
+                      <Settings className="w-4 h-4" />
+                      <span>设置（常规 / 外观）</span>
+                    </button>
                     <div className="px-2 py-1.5 rounded-xl bg-slate-50 space-y-1.5">
                       <div className="text-xs font-semibold text-slate-500">外观主题</div>
                       <div className="grid grid-cols-3 gap-1">
@@ -1182,22 +1219,27 @@ export default function App() {
                   <h2 className="text-xl sm:text-2xl font-bold flex items-center gap-2 drop-shadow-sm min-w-0">
                     <span className="shrink-0">{headerIcon}</span>
                     <span className="truncate">{headerTitle}</span>
-                    {!isSearching && activeList && !activeList.is_default && (
+                    {!isSearching && activeList && (
                       <button
-                        onClick={() => {
-                          setEditListModal(activeList);
-                          setEditListName(activeList.name);
-                          setEditListIcon(activeList.icon);
-                          setEditListTheme(activeList.theme_gradient || 'theme-aurora');
-                        }}
-                        title="重命名、图标或配色"
+                        onClick={() => setListMenuOpen(true)}
+                        title="清单选项"
                         className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 transition shrink-0"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <MoreVertical className="w-4 h-4" />
                       </button>
                     )}
                   </h2>
                   <p className="text-xs text-white/85 mt-0.5">{isSearching ? `共找到 ${tasks.length} 条匹配任务` : localTodayString()}</p>
+                  {sortPref && !isSearching && (
+                    <button
+                      type="button"
+                      onClick={() => activeList && setListMenuOpen(true)}
+                      className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-semibold"
+                    >
+                      <ArrowUpDown className="w-3 h-3" />
+                      {SORT_LABELS[sortPref.key]} {sortPref.asc ? '↑' : '↓'}
+                    </button>
+                  )}
                 </div>
 
                 {!isSearching && (
@@ -1339,64 +1381,25 @@ export default function App() {
               {/* Desktop: Persistent Bottom Quick Add Bar */}
               {!isSearching && (
                 <div className="hidden lg:block shrink-0 px-6 pt-2 pb-4">
-                  <div className="w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md rounded-2xl p-3 shadow-xl space-y-2">
-                    <div className="flex items-center gap-2.5 w-full min-w-0">
-                      <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />
-                      <input
-                        ref={desktopQuickInputRef}
-                        type="text"
-                        placeholder="添加任务，按回车创建..."
-                        value={quickTitle}
-                        onChange={(e) => setQuickTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                            e.preventDefault();
-                            handleAddTask();
-                            desktopQuickInputRef.current?.focus();
-                          }
-                        }}
-                        className="flex-1 w-0 min-w-0 bg-transparent text-sm focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddTask();
-                          desktopQuickInputRef.current?.focus();
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0 whitespace-nowrap"
-                      >
-                        添加
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-100">
-                      {(
-                        [
-                          ['today14', '今天 14:00'],
-                          ['tonight19', '今晚 19:00'],
-                          ['tomorrow09', '明天 09:00'],
-                          ['plus1h', '1 小时后'],
-                        ] as const
-                      ).map(([key, label]) => {
-                        const active = quickPreset?.label === label;
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition shrink-0 whitespace-nowrap ${
-                              active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-indigo-50'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="w-full max-w-full bg-white/95 backdrop-blur-md rounded-2xl p-3.5 shadow-xl">
+                    <QuickAddBar
+                      variant="desktop"
+                      value={quickTitle}
+                      onChange={setQuickTitle}
+                      onSubmit={handleAddTask}
+                      inputRef={desktopQuickInputRef}
+                      due={quickDue}
+                      setDue={setQuickDue}
+                      remind={quickRemind}
+                      setRemind={setQuickRemind}
+                      repeat={quickRepeat}
+                      setRepeat={setQuickRepeat}
+                    />
                   </div>
                 </div>
               )}
 
-              {/* Mobile: Circular '+' FAB & Microsoft To Do style Bottom Quick Add Sheet */}
+              {/* Mobile: FAB + keyboard-hugging inline quick add (Android style) */}
               {!isSearching && !mobileAddOpen && (
                 <button
                   type="button"
@@ -1413,70 +1416,22 @@ export default function App() {
                   style={{ top: 'var(--vvt, 0px)', height: 'var(--vvh, 100dvh)' }}
                   className="lg:hidden fixed left-0 right-0 z-40 flex flex-col justify-end"
                 >
-                  <div
-                    onClick={() => setMobileAddOpen(false)}
-                    className="absolute inset-0 bg-black/35 backdrop-blur-[1px]"
-                  />
-                  <div className="relative z-10 w-full bg-white rounded-t-2xl border-t border-slate-200/80 shadow-2xl px-4 pt-3.5 pb-3 space-y-2.5">
-                    <div className="flex items-center gap-2.5 w-full min-w-0">
-                      <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />
-                      <input
-                        ref={mobileQuickInputRef}
-                        type="text"
-                        autoFocus
-                        placeholder="添加任务"
-                        value={quickTitle}
-                        onChange={(e) => setQuickTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            setMobileAddOpen(false);
-                          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                            e.preventDefault();
-                            handleAddTask();
-                            mobileQuickInputRef.current?.focus();
-                          }
-                        }}
-                        className="flex-1 w-0 min-w-0 bg-transparent text-base text-slate-800 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddTask();
-                          mobileQuickInputRef.current?.focus();
-                        }}
-                        disabled={!quickTitle.trim()}
-                        title="添加"
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${
-                          quickTitle.trim() ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'
-                        }`}
-                      >
-                        <ArrowUp className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100">
-                      {(
-                        [
-                          ['today14', '今天 14:00'],
-                          ['tonight19', '今晚 19:00'],
-                          ['tomorrow09', '明天 09:00'],
-                          ['plus1h', '1 小时后'],
-                        ] as const
-                      ).map(([key, label]) => {
-                        const active = quickPreset?.label === label;
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition shrink-0 whitespace-nowrap ${
-                              active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div onClick={() => setMobileAddOpen(false)} className="absolute inset-0 bg-black/35" />
+                  <div className="relative z-10 w-full bg-white rounded-t-2xl border-t border-slate-200/80 shadow-2xl px-4 pt-3.5 pb-3">
+                    <QuickAddBar
+                      variant="mobile"
+                      value={quickTitle}
+                      onChange={setQuickTitle}
+                      onSubmit={handleAddTask}
+                      onEscape={() => setMobileAddOpen(false)}
+                      inputRef={mobileQuickInputRef}
+                      due={quickDue}
+                      setDue={setQuickDue}
+                      remind={quickRemind}
+                      setRemind={setQuickRemind}
+                      repeat={quickRepeat}
+                      setRepeat={setQuickRepeat}
+                    />
                   </div>
                 </div>
               )}
@@ -1896,6 +1851,89 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
+          themeMode={themeMode}
+          setThemeMode={setThemeMode}
+          fontSize={fontSize}
+          setFontSize={setFontSize}
+        />
+      )}
+
+      {listMenuOpen && activeList && (
+        <ListMenuSheet
+          list={activeList}
+          sort={getSort(activeList.id)}
+          onClose={() => setListMenuOpen(false)}
+          onRename={() => {
+            setListMenuOpen(false);
+            setEditListModal(activeList);
+            setEditListName(activeList.name);
+            setEditListIcon(activeList.icon);
+            setEditListTheme(activeList.theme_gradient || 'theme-aurora');
+          }}
+          onSort={(v) => {
+            setSort(activeList.id, v);
+            setListMenuOpen(false);
+          }}
+          onShortcut={() => {
+            setListMenuOpen(false);
+            const url = `${window.location.origin}/`;
+            navigator.clipboard?.writeText(url).catch(() => {});
+            showToast('已复制链接。请用浏览器菜单“添加到主屏幕”创建快捷方式');
+          }}
+          onTheme={(k) => {
+            handleChangeTheme(k);
+            setListMenuOpen(false);
+          }}
+          onSend={() => {
+            setListMenuOpen(false);
+            const text = `${activeList.icon} ${activeList.name}\n` +
+              tasks.map((t) => `${t.is_completed ? '☑' : '☐'} ${t.title}`).join('\n');
+            if (navigator.share) navigator.share({ title: activeList.name, text }).catch(() => {});
+            else navigator.clipboard?.writeText(text).then(() => showToast('已复制清单内容'));
+          }}
+          onDuplicate={async () => {
+            setListMenuOpen(false);
+            try {
+              const res = await apiFetch<{ list: TodoList }>('/api/v1/lists', {
+                method: 'POST',
+                body: JSON.stringify({ name: `${activeList.name} 副本`, icon: activeList.icon, theme_gradient: activeList.theme_gradient || 'theme-aurora' }),
+              });
+              for (const t of tasks.filter((x) => !x.is_completed)) {
+                await apiFetch('/api/v1/tasks', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    list_id: res.list.id,
+                    title: t.title,
+                    note: t.note,
+                    is_important: t.is_important,
+                    due_date: t.due_date,
+                    due_time: t.due_time,
+                    recurrence_rule: t.recurrence_rule,
+                  }),
+                });
+              }
+              setLists((prev) => [...prev, res.list]);
+              setMode({ type: 'list', id: res.list.id });
+              fetchCountsAndLists().catch(() => {});
+              showToast(`已复制为「${res.list.name}」`);
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : '复制失败');
+            }
+          }}
+          onShare={() => {
+            setListMenuOpen(false);
+            setShareModalList(activeList);
+          }}
+          onDelete={() => {
+            setListMenuOpen(false);
+            handleDeleteList(activeList);
+          }}
+        />
       )}
 
       {toast && (

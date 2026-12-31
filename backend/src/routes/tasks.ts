@@ -36,7 +36,7 @@ tasksRoutes.get('/smart-counts', async (c) => {
   const today = c.req.query('today') || todayDateString();
   const row = await c.env.DB.prepare(
     `SELECT
-       SUM(CASE WHEN COALESCE(umd.my_day_date, t.my_day_date) = ?2 THEN 1 ELSE 0 END) AS myday,
+       SUM(CASE WHEN (COALESCE(umd.my_day_date, t.my_day_date) = ?2 OR (?3 = 1 AND t.due_date = ?2)) THEN 1 ELSE 0 END) AS myday,
        SUM(CASE WHEN t.is_important = 1 THEN 1 ELSE 0 END) AS important,
        SUM(CASE WHEN (t.due_date IS NOT NULL OR t.recurrence_rule != 'none') THEN 1 ELSE 0 END) AS planned
      FROM tasks t
@@ -45,7 +45,7 @@ tasksRoutes.get('/smart-counts', async (c) => {
      LEFT JOIN user_my_day umd ON umd.task_id = t.id AND umd.user_id = ?1
      WHERE m.user_id = ?1 AND t.deleted_at IS NULL AND l.deleted_at IS NULL AND t.is_completed = 0`
   )
-    .bind(user.id, today)
+    .bind(user.id, today, c.req.query('dueToday') === '1' ? 1 : 0)
     .first<{ myday: number | null; important: number | null; planned: number | null }>();
 
   return c.json({
@@ -76,7 +76,11 @@ tasksRoutes.get('/', async (c) => {
     conditions.push(`t.list_id = ?${params.length}`);
   } else if (smart === 'myday') {
     params.push(today);
-    conditions.push(`COALESCE(umd.my_day_date, t.my_day_date) = ?${params.length}`);
+    conditions.push(
+      c.req.query('dueToday') === '1'
+        ? `(COALESCE(umd.my_day_date, t.my_day_date) = ?${params.length} OR t.due_date = ?${params.length})`
+        : `COALESCE(umd.my_day_date, t.my_day_date) = ?${params.length}`
+    );
   } else if (smart === 'important') {
     conditions.push(`t.is_important = 1`);
   } else if (smart === 'planned') {

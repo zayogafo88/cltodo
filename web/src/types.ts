@@ -59,6 +59,8 @@ export type TaskItem = {
   duration_minutes: number;
   reminder_at: number | null;
   recurrence_rule: RecurrenceRule;
+  created_at?: number;
+  effective_my_day_date?: string | null;
   steps: TaskStep[];
 };
 
