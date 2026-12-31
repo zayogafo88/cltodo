@@ -1,0 +1,660 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { apiFetch } from '../api/client.ts';
+import { localTodayString, type TaskItem, type TodoList } from '../types.ts';
+
+type Props = {
+  lists: TodoList[];
+  defaultListId: string | null;
+  onChanged: () => void;
+  onToast: (msg: string) => void;
+};
+
+const START_HOUR = 0;
+const END_HOUR = 24;
+const HOUR_HEIGHT = 64; // px per hour
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatDateKey(y: number, mZero: number, d: number): string {
+  return `${y}-${pad2(mZero + 1)}-${pad2(d)}`;
+}
+
+function minsToHHmm(total: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(total)));
+  return `${pad2(Math.floor(clamped / 60))}:${pad2(clamped % 60)}`;
+}
+
+function hhmmToMins(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast }: Props) {
+  const todayStr = localTodayString();
+  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const [viewYear, setViewYear] = useState(() => Number(todayStr.slice(0, 4)));
+  const [viewMonth, setViewMonth] = useState(() => Number(todayStr.slice(5, 7)) - 1);
+  const [snapMinutes, setSnapMinutes] = useState<10 | 15 | 30>(15);
+
+  const [badges, setBadges] = useState<Record<string, number>>({});
+  const [dayTasks, setDayTasks] = useState<TaskItem[]>([]);
+  const [lastUsedListId, setLastUsedListId] = useState<string>(
+    defaultListId || lists.find((l) => l.is_default)?.id || lists[0]?.id || ''
+  );
+
+  // Scroll lock + drag guide
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollLocked, setScrollLocked] = useState(false);
+  const [guideTop, setGuideTop] = useState<number | null>(null);
+  const [guideTime, setGuideTime] = useState('');
+  const [dragPreview, setDragPreview] = useState<{ id: string; top: number; time: string } | null>(null);
+
+  // Create / Edit modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [formTitle, setFormTitle] = useState('');
+  const [formListId, setFormListId] = useState('');
+  const [formDate, setFormDate] = useState(todayStr);
+  const [formTime, setFormTime] = useState('09:00');
+  const [formDuration, setFormDuration] = useState(60);
+  const [formMyDay, setFormMyDay] = useState(true);
+
+  const monthKey = `${viewYear}-${pad2(viewMonth + 1)}`;
+
+  async function loadMonthBadges() {
+    const res = await apiFetch<{ counts: Record<string, number> }>(`/api/v1/tasks/calendar-badges?month=${monthKey}`);
+    setBadges(res.counts);
+  }
+
+  async function loadDayTasks() {
+    const res = await apiFetch<{ tasks: TaskItem[] }>(`/api/v1/tasks?date=${selectedDate}&today=${todayStr}`);
+    setDayTasks(res.tasks);
+  }
+
+  useEffect(() => {
+    loadMonthBadges().catch(() => {});
+  }, [monthKey]);
+
+  useEffect(() => {
+    loadDayTasks().catch(() => {});
+  }, [selectedDate]);
+
+  // Auto-scroll timeline to ~8:00 AM on first mount
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = Math.max(0, 7.5 * HOUR_HEIGHT);
+    }
+  }, []);
+
+  const calendarCells = useMemo(() => {
+    const firstDay = new Date(viewYear, viewMonth, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const cells: Array<{ day: number | null; dateStr: string }> = [];
+    for (let i = 0; i < startOffset; i++) cells.push({ day: null, dateStr: `empty-${i}` });
+    for (let d = 1; d <= daysInMonth; d++) cells.push({ day: d, dateStr: formatDateKey(viewYear, viewMonth, d) });
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const allDayTasks = useMemo(() => dayTasks.filter((t) => !t.due_time), [dayTasks]);
+  const timedTasks = useMemo(() => dayTasks.filter((t) => Boolean(t.due_time)), [dayTasks]);
+
+  const now = new Date();
+  const isTodaySelected = selectedDate === todayStr;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  function openCreateModal(timeStr: string) {
+    setEditingTask(null);
+    setFormTitle('');
+    const fallbackList = defaultListId || lastUsedListId || lists.find((l) => l.is_default)?.id || lists[0]?.id || '';
+    setFormListId(fallbackList);
+    setFormDate(selectedDate);
+    setFormTime(timeStr);
+    setFormDuration(60);
+    setFormMyDay(selectedDate === todayStr);
+    setModalOpen(true);
+  }
+
+  function openEditModal(task: TaskItem) {
+    setEditingTask(task);
+    setFormTitle(task.title);
+    setFormListId(task.list_id);
+    setFormDate(task.due_date || selectedDate);
+    setFormTime(task.due_time || '09:00');
+    setFormDuration(task.duration_minutes || 60);
+    setFormMyDay(task.my_day_date === todayStr);
+    setModalOpen(true);
+  }
+
+  async function submitModal(e: React.FormEvent) {
+    e.preventDefault();
+    const title = formTitle.trim();
+    if (!title) return;
+
+    const myDayVal = formMyDay ? todayStr : null;
+    if (editingTask) {
+      await apiFetch(`/api/v1/tasks/${editingTask.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title,
+          list_id: formListId,
+          due_date: formDate,
+          due_time: formTime,
+          duration_minutes: formDuration,
+          my_day_date: myDayVal,
+        }),
+      });
+      onToast(`已更新「${title}」`);
+    } else {
+      await apiFetch('/api/v1/tasks', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          list_id: formListId,
+          due_date: formDate,
+          due_time: formTime,
+          duration_minutes: formDuration,
+          my_day_date: myDayVal,
+        }),
+      });
+      setLastUsedListId(formListId);
+      onToast(`已在 ${formTime} 创建任务「${title}」`);
+    }
+    setModalOpen(false);
+    await Promise.all([loadDayTasks(), loadMonthBadges()]);
+    onChanged();
+  }
+
+  async function deleteEditingTask() {
+    if (!editingTask) return;
+    await apiFetch(`/api/v1/tasks/${editingTask.id}`, { method: 'DELETE' });
+    setModalOpen(false);
+    onToast('已删除任务');
+    await Promise.all([loadDayTasks(), loadMonthBadges()]);
+    onChanged();
+  }
+
+  async function toggleComplete(taskId: string) {
+    const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, { method: 'POST' });
+    if (res.nextTask) onToast('已完成重复任务，已自动生成下一期');
+    await Promise.all([loadDayTasks(), loadMonthBadges()]);
+    onChanged();
+  }
+
+  // Blank space long-press to create
+  function handleBlankPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const inner = innerRef.current;
+    if (!inner) return;
+    const startY = e.clientY;
+    const rect = inner.getBoundingClientRect();
+    let longPressed = false;
+    let snappedMin = 9 * 60;
+
+    const calcSnapped = (clientY: number) => {
+      const y = Math.max(0, Math.min(24 * HOUR_HEIGHT - 1, clientY - rect.top));
+      const rawMin = (y / HOUR_HEIGHT) * 60;
+      return Math.max(0, Math.min(23 * 60 + 50, Math.round(rawMin / snapMinutes) * snapMinutes));
+    };
+
+    const timer = window.setTimeout(() => {
+      longPressed = true;
+      setScrollLocked(true);
+      navigator.vibrate?.(12);
+      snappedMin = calcSnapped(startY);
+      setGuideTop((snappedMin / 60) * HOUR_HEIGHT);
+      setGuideTime(minsToHHmm(snappedMin));
+    }, 320);
+
+    const onMove = (me: PointerEvent) => {
+      if (!longPressed && Math.abs(me.clientY - startY) > 8) {
+        window.clearTimeout(timer);
+        cleanup();
+        return;
+      }
+      if (longPressed) {
+        me.preventDefault();
+        snappedMin = calcSnapped(me.clientY);
+        setGuideTop((snappedMin / 60) * HOUR_HEIGHT);
+        setGuideTime(minsToHHmm(snappedMin));
+      }
+    };
+
+    const onUp = () => {
+      window.clearTimeout(timer);
+      cleanup();
+      if (longPressed) {
+        setScrollLocked(false);
+        setGuideTop(null);
+        openCreateModal(minsToHHmm(snappedMin));
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  // Task block: Tap (< 280ms, < 8px) -> edit modal; Long-press (>= 320ms) -> drag & snap
+  function handleTaskPointerDown(e: React.PointerEvent<HTMLDivElement>, task: TaskItem) {
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startTime = Date.now();
+    const origMin = hhmmToMins(task.due_time || '09:00');
+    const origTop = (origMin / 60) * HOUR_HEIGHT;
+
+    let dragging = false;
+    let newMin = origMin;
+
+    const timer = window.setTimeout(() => {
+      dragging = true;
+      setScrollLocked(true);
+      navigator.vibrate?.(15);
+      setDragPreview({ id: task.id, top: origTop, time: minsToHHmm(origMin) });
+      setGuideTop(origTop);
+      setGuideTime(minsToHHmm(origMin));
+    }, 320);
+
+    const onMove = (me: PointerEvent) => {
+      const dy = me.clientY - startY;
+      if (!dragging && Math.abs(dy) > 8) {
+        // Cancel tap/long-press so user can scroll naturally
+        window.clearTimeout(timer);
+        cleanup();
+        return;
+      }
+      if (dragging) {
+        me.preventDefault();
+        const rawTop = Math.max(0, Math.min(23.5 * HOUR_HEIGHT, origTop + dy));
+        newMin = Math.max(0, Math.min(23 * 60 + 45, Math.round(((rawTop / HOUR_HEIGHT) * 60) / snapMinutes) * snapMinutes));
+        const snappedTop = (newMin / 60) * HOUR_HEIGHT;
+        setDragPreview({ id: task.id, top: snappedTop, time: minsToHHmm(newMin) });
+        setGuideTop(snappedTop);
+        setGuideTime(minsToHHmm(newMin));
+      }
+    };
+
+    const onUp = async () => {
+      window.clearTimeout(timer);
+      cleanup();
+      if (dragging) {
+        setScrollLocked(false);
+        setDragPreview(null);
+        setGuideTop(null);
+        const nextTime = minsToHHmm(newMin);
+        if (nextTime !== task.due_time) {
+          setDayTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, due_time: nextTime } : t)));
+          await apiFetch(`/api/v1/tasks/${task.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ due_time: nextTime }),
+          });
+          onToast(`已吸附调整至 ${nextTime}（${snapMinutes}分粒度）`);
+          onChanged();
+        }
+      } else if (Date.now() - startTime < 300) {
+        openEditModal(task);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  function shiftMonth(delta: number) {
+    const next = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(next.getFullYear());
+    setViewMonth(next.getMonth());
+  }
+
+  function jumpToday() {
+    setSelectedDate(todayStr);
+    setViewYear(Number(todayStr.slice(0, 4)));
+    setViewMonth(Number(todayStr.slice(5, 7)) - 1);
+    if (scrollRef.current) scrollRef.current.scrollTop = Math.max(0, (now.getHours() - 1) * HOUR_HEIGHT);
+  }
+
+  return (
+    <div className="h-full overflow-hidden grid grid-cols-1 lg:grid-cols-[320px_1fr] bg-white">
+      {/* Left Month Calendar */}
+      <div className="bg-slate-50 border-b lg:border-b-0 lg:border-r border-slate-200 p-4 flex flex-col justify-between overflow-y-auto shrink-0">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-lg hover:bg-slate-200">
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-sm font-bold text-slate-800">
+                {viewYear} 年 {viewMonth + 1} 月
+              </span>
+              <button onClick={() => shiftMonth(1)} className="p-1.5 rounded-lg hover:bg-slate-200">
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+            <button onClick={jumpToday} className="px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
+              回到今天
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 text-center text-xs font-semibold text-slate-400">
+            <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5">
+            {calendarCells.map((cell) => {
+              if (!cell.day) return <div key={cell.dateStr} />;
+              const count = badges[cell.dateStr] || 0;
+              const isSelected = cell.dateStr === selectedDate;
+              const isToday = cell.dateStr === todayStr;
+              return (
+                <button
+                  key={cell.dateStr}
+                  onClick={() => setSelectedDate(cell.dateStr)}
+                  className={`relative h-9 rounded-xl text-xs font-semibold transition flex items-center justify-center ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : isToday
+                        ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-300'
+                        : 'hover:bg-slate-200/70 text-slate-700'
+                  }`}
+                >
+                  {cell.day}
+                  {count > 0 && (
+                    <span
+                      className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[11px] leading-4 font-bold ${
+                        isSelected ? 'bg-amber-400 text-slate-900' : 'bg-rose-500 text-white'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-2xl bg-indigo-50 border border-indigo-100 p-3 text-xs text-indigo-900 space-y-1">
+            <div className="font-bold">时间轴操作提示</div>
+            <p>• 单击卡片编辑（标题/清单/时间/时长/删除）</p>
+            <p>• 长按卡片上下拖动按吸附粒度调整时间</p>
+            <p>• 长按空白处滑动选时间松开新建，或悬浮点击 <code>+ HH:00</code></p>
+          </div>
+        </div>
+      </div>
+
+      {/* Right Single-Scroll Timeline */}
+      <div className="flex flex-col h-full overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
+          <div className="flex items-center gap-2">
+            <h3 className="text-base font-bold text-slate-900">
+              {selectedDate} {isTodaySelected && <span className="text-xs text-indigo-600">（今天）</span>}
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500">吸附：</span>
+            <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-xs font-semibold">
+              {([10, 15, 30] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setSnapMinutes(m)}
+                  className={`px-2.5 py-1 rounded-lg transition ${
+                    snapMinutes === m ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600'
+                  }`}
+                >
+                  {m} 分
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* All-day tasks strip */}
+        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center gap-2 flex-wrap shrink-0">
+          <span className="text-xs font-semibold text-slate-500 shrink-0">全天</span>
+          {allDayTasks.length === 0 && <span className="text-xs text-slate-400">无全天任务</span>}
+          {allDayTasks.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => openEditModal(t)}
+              className={`px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium shadow-2xs ${
+                t.is_completed ? 'line-through text-slate-400' : 'text-slate-700'
+              }`}
+            >
+              {t.title}
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Hour Grid */}
+        <div
+          ref={scrollRef}
+          className={`flex-1 relative timeline-scroll select-none ${
+            scrollLocked ? 'overflow-hidden touch-none' : 'overflow-y-auto'
+          }`}
+        >
+          <div
+            ref={innerRef}
+            onPointerDown={handleBlankPointerDown}
+            className="relative"
+            style={{ height: `${(END_HOUR - START_HOUR) * HOUR_HEIGHT}px` }}
+          >
+            {Array.from({ length: END_HOUR - START_HOUR }).map((_, h) => {
+              const hh = `${pad2(h)}:00`;
+              return (
+                <div
+                  key={h}
+                  className="group absolute left-0 right-0 border-t border-slate-100 hover:bg-indigo-50/35 flex items-start"
+                  style={{ top: `${h * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
+                >
+                  <div className="w-14 pr-2.5 -mt-2 text-right font-mono text-xs text-slate-400 shrink-0">{hh}</div>
+                  <div className="flex-1 h-full border-l border-slate-100 relative">
+                    <div className="border-t border-dashed border-slate-100 mt-[32px]" />
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => openCreateModal(hh)}
+                      className="opacity-0 group-hover:opacity-100 transition absolute right-3 top-1.5 px-2 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold shadow-sm"
+                    >
+                      + {hh}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Current time red line */}
+            {isTodaySelected && (
+              <div
+                className="absolute left-14 right-3 pointer-events-none z-20 flex items-center"
+                style={{ top: `${(nowMinutes / 60) * HOUR_HEIGHT}px` }}
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-rose-500 -ml-1.5" />
+                <div className="flex-1 h-[2px] bg-rose-500" />
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-rose-500 text-white text-xs font-mono font-bold">
+                  {minsToHHmm(nowMinutes)}
+                </span>
+              </div>
+            )}
+
+            {/* Live Snap Guide */}
+            {guideTop !== null && (
+              <div className="absolute left-14 right-3 pointer-events-none z-30 flex items-center" style={{ top: `${guideTop}px` }}>
+                <span className="-ml-12 mr-2 px-2 py-0.5 rounded-lg bg-indigo-600 text-white font-mono text-xs font-bold shadow">
+                  {guideTime}
+                </span>
+                <div className="flex-1 border-t-2 border-dashed border-indigo-500" />
+              </div>
+            )}
+
+            {/* Timed task cards */}
+            {timedTasks.map((task) => {
+              const isDraggingThis = dragPreview?.id === task.id;
+              const startMin = hhmmToMins(task.due_time || '09:00');
+              const top = isDraggingThis ? dragPreview.top : (startMin / 60) * HOUR_HEIGHT;
+              const height = Math.max(40, ((task.duration_minutes || 60) / 60) * HOUR_HEIGHT);
+              const displayTime = isDraggingThis ? dragPreview.time : task.due_time;
+
+              return (
+                <div
+                  key={task.id}
+                  onPointerDown={(e) => handleTaskPointerDown(e, task)}
+                  style={{ top: `${top}px`, height: `${height}px` }}
+                  className={`absolute left-16 right-4 rounded-xl border-l-4 px-3 py-1.5 shadow-sm cursor-pointer select-none ${
+                    isDraggingThis ? 'dragging-block bg-indigo-50 border-indigo-600 text-indigo-950' :
+                    task.is_completed ? 'bg-slate-100 border-slate-300 text-slate-400' :
+                    'bg-indigo-50/95 border-indigo-500 text-indigo-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => toggleComplete(task.id)}
+                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 text-[10px] ${
+                          task.is_completed ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-indigo-400 bg-white'
+                        }`}
+                      >
+                        {task.is_completed ? '✓' : ''}
+                      </button>
+                      <span className={`text-xs font-bold truncate ${task.is_completed ? 'line-through' : ''}`}>
+                        {task.title}
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono font-semibold shrink-0">{displayTime}</span>
+                  </div>
+                  <div className="text-[11px] opacity-70 mt-0.5 pl-6 truncate">
+                    {task.list_name || '任务'} · 点击编辑 / 长按拖动
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Create / Edit Timeline Task Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={submitModal} className="w-full max-w-[420px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">{editingTask ? '编辑时间轴任务' : '在时间轴新建任务'}</h3>
+              <button type="button" onClick={() => setModalOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-500">任务标题</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  placeholder="例如：评审方案"
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-500">归属清单</label>
+                <select
+                  value={formListId}
+                  onChange={(e) => setFormListId(e.target.value)}
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+                >
+                  {lists.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.icon} {l.name}
+                      {l.share_enabled ? ' (共享)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">日期</label>
+                  <input
+                    type="date"
+                    value={formDate}
+                    onChange={(e) => setFormDate(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-slate-100 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">精确时间（分钟）</label>
+                  <input
+                    type="time"
+                    value={formTime}
+                    onChange={(e) => setFormTime(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-slate-100 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formMyDay}
+                    onChange={(e) => setFormMyDay(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-600"
+                  />
+                  同时加入「我的一天」
+                </label>
+                <select
+                  value={formDuration}
+                  onChange={(e) => setFormDuration(Number(e.target.value))}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-xs font-medium"
+                >
+                  <option value={30}>30 分钟</option>
+                  <option value={45}>45 分钟</option>
+                  <option value={60}>60 分钟</option>
+                  <option value={90}>90 分钟</option>
+                  <option value={120}>120 分钟</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              {editingTask ? (
+                <button type="button" onClick={deleteEditingTask} className="px-3 py-2 rounded-xl text-rose-500 hover:bg-rose-50 text-xs font-semibold">
+                  删除
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setModalOpen(false)} className="px-3.5 py-2 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600">
+                  取消
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+                  {editingTask ? '保存修改' : '创建并同步'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

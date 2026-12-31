@@ -1,0 +1,690 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  Download,
+  LogOut,
+  Menu,
+  Plus,
+  Search,
+  Shield,
+  Star,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import { apiFetch, downloadBackupJson, getToken, setToken } from './api/client.ts';
+import {
+  RECURRENCE_LABELS,
+  THEME_OPTIONS,
+  localTodayString,
+  type SmartViewKey,
+  type TaskItem,
+  type TodoList,
+  type User,
+} from './types.ts';
+import { AuthView } from './views/AuthView.tsx';
+import { AdminView } from './views/AdminView.tsx';
+import { CalendarTimelineView } from './views/CalendarTimelineView.tsx';
+import { TaskDrawer } from './components/TaskDrawer.tsx';
+import { ShareModal } from './components/ShareModal.tsx';
+
+type Mode =
+  | { type: 'smart'; key: SmartViewKey }
+  | { type: 'list'; id: string }
+  | { type: 'calendar' }
+  | { type: 'admin' };
+
+const SMART_META: Record<SmartViewKey, { name: string; icon: string; theme: string }> = {
+  myday: { name: '我的一天', icon: '☀️', theme: 'theme-aurora' },
+  important: { name: '重要', icon: '⭐', theme: 'theme-rose' },
+  planned: { name: '计划内', icon: '📅', theme: 'theme-forest' },
+};
+
+function quickTimePreset(preset: 'today14' | 'tonight19' | 'tomorrow09' | 'plus1h'): { date: string; time: string; label: string } {
+  const now = new Date();
+  const fmtDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const fmtTime = (d: Date) =>
+    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+  if (preset === 'today14') return { date: fmtDate(now), time: '14:00', label: '今天 14:00' };
+  if (preset === 'tonight19') return { date: fmtDate(now), time: '19:00', label: '今晚 19:00' };
+  if (preset === 'tomorrow09') {
+    const t = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    return { date: fmtDate(t), time: '09:00', label: '明天 09:00' };
+  }
+  const p1 = new Date(now.getTime() + 60 * 60 * 1000);
+  return { date: fmtDate(p1), time: fmtTime(p1), label: '1 小时后' };
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [bootLoading, setBootLoading] = useState(true);
+
+  const [lists, setLists] = useState<TodoList[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [mode, setMode] = useState<Mode>({ type: 'smart', key: 'myday' });
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [completedOpen, setCompletedOpen] = useState(true);
+
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPreset, setQuickPreset] = useState<{ date: string; time: string; label: string } | null>(null);
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [shareModalList, setShareModalList] = useState<TodoList | null>(null);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [newListOpen, setNewListOpen] = useState(false);
+  const [newListName, setNewListName] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+  }, []);
+
+  // Verify existing session token on load
+  useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      setBootLoading(false);
+      return;
+    }
+    apiFetch<{ user: User }>('/api/v1/auth/me')
+      .then((res) => setUser(res.user))
+      .catch(() => setToken(null))
+      .finally(() => setBootLoading(false));
+  }, []);
+
+  const fetchLists = useCallback(async () => {
+    if (!user) return;
+    const res = await apiFetch<{ lists: TodoList[] }>('/api/v1/lists');
+    setLists(res.lists);
+  }, [user]);
+
+  const fetchTasks = useCallback(async () => {
+    if (!user) return;
+    const today = localTodayString();
+    let qs = `today=${today}`;
+    if (mode.type === 'smart') qs += `&smart=${mode.key}`;
+    else if (mode.type === 'list') qs += `&listId=${mode.id}`;
+    else return;
+    const res = await apiFetch<{ tasks: TaskItem[] }>(`/api/v1/tasks?${qs}`);
+    setTasks(res.tasks);
+  }, [user, mode]);
+
+  useEffect(() => {
+    if (user) fetchLists().catch(() => {});
+  }, [user, fetchLists]);
+
+  useEffect(() => {
+    if (user && (mode.type === 'smart' || mode.type === 'list')) {
+      fetchTasks().catch(() => {});
+    }
+  }, [user, mode, fetchTasks]);
+
+  // Handle ?join=XXXXXX deep link
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('join');
+    if (code) {
+      setJoinCode(code.toUpperCase());
+      setJoinOpen(true);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [user]);
+
+  // Periodic lightweight sync polling (25s)
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      fetchLists().catch(() => {});
+      if (mode.type === 'smart' || mode.type === 'list') fetchTasks().catch(() => {});
+    }, 25_000);
+    return () => window.clearInterval(timer);
+  }, [user, mode, fetchLists, fetchTasks]);
+
+  const activeList = useMemo(
+    () => (mode.type === 'list' ? lists.find((l) => l.id === mode.id) ?? null : null),
+    [mode, lists]
+  );
+
+  const selectedTask = useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [tasks, selectedTaskId]
+  );
+
+  const filteredTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tasks;
+    return tasks.filter(
+      (t) => t.title.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q)
+    );
+  }, [tasks, search]);
+
+  const pendingTasks = useMemo(() => filteredTasks.filter((t) => !t.is_completed), [filteredTasks]);
+  const completedTasks = useMemo(() => filteredTasks.filter((t) => Boolean(t.is_completed)), [filteredTasks]);
+
+  async function handleAddTask() {
+    const title = quickTitle.trim();
+    if (!title) return;
+    const today = localTodayString();
+    const defaultList = lists.find((l) => l.is_default);
+    const targetListId = mode.type === 'list' ? mode.id : defaultList?.id;
+    await apiFetch('/api/v1/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        list_id: targetListId,
+        title,
+        is_important: mode.type === 'smart' && mode.key === 'important',
+        my_day_date: mode.type === 'smart' && mode.key === 'myday' ? today : null,
+        due_date: quickPreset?.date ?? (mode.type === 'smart' && mode.key === 'planned' ? today : null),
+        due_time: quickPreset?.time ?? null,
+      }),
+    });
+    setQuickTitle('');
+    setQuickPreset(null);
+    await Promise.all([fetchTasks(), fetchLists()]);
+    showToast('已添加任务');
+  }
+
+  async function handleToggleComplete(taskId: string) {
+    const res = await apiFetch<{ nextTask?: TaskItem | null }>(`/api/v1/tasks/${taskId}/complete`, { method: 'POST' });
+    if (res.nextTask) showToast('已完成重复任务，已自动生成下一期');
+    await Promise.all([fetchTasks(), fetchLists()]);
+  }
+
+  async function handleUpdateTask(taskId: string, patch: Partial<TaskItem>) {
+    await apiFetch(`/api/v1/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(patch) });
+    await Promise.all([fetchTasks(), fetchLists()]);
+  }
+
+  async function handleDeleteTask(taskId: string) {
+    await apiFetch(`/api/v1/tasks/${taskId}`, { method: 'DELETE' });
+    if (selectedTaskId === taskId) setSelectedTaskId(null);
+    await Promise.all([fetchTasks(), fetchLists()]);
+    showToast('已删除任务');
+  }
+
+  async function handleAddStep(taskId: string, title: string) {
+    await apiFetch(`/api/v1/tasks/${taskId}/steps`, { method: 'POST', body: JSON.stringify({ title }) });
+    await fetchTasks();
+  }
+
+  async function handleToggleStep(stepId: string, completed: boolean) {
+    await apiFetch(`/api/v1/tasks/steps/${stepId}`, { method: 'PATCH', body: JSON.stringify({ is_completed: completed }) });
+    await fetchTasks();
+  }
+
+  async function handleDeleteStep(stepId: string) {
+    await apiFetch(`/api/v1/tasks/steps/${stepId}`, { method: 'DELETE' });
+    await fetchTasks();
+  }
+
+  async function handleCreateList(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newListName.trim();
+    if (!name) return;
+    const res = await apiFetch<{ list: TodoList }>('/api/v1/lists', {
+      method: 'POST',
+      body: JSON.stringify({ name, icon: '📋', theme_gradient: 'theme-aurora' }),
+    });
+    setNewListName('');
+    setNewListOpen(false);
+    await fetchLists();
+    setMode({ type: 'list', id: res.list.id });
+    showToast(`已新建清单「${name}」`);
+  }
+
+  async function handleJoinSharedList(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const res = await apiFetch<{ list: TodoList }>('/api/v1/lists/join', {
+        method: 'POST',
+        body: JSON.stringify({ code: joinCode }),
+      });
+      setJoinOpen(false);
+      setJoinCode('');
+      await fetchLists();
+      setMode({ type: 'list', id: res.list.id });
+      showToast(`已加入共享清单「${res.list.name}」`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '加入失败');
+    }
+  }
+
+  async function handleChangeTheme(themeKey: string) {
+    if (!activeList) return;
+    await apiFetch(`/api/v1/lists/${activeList.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ theme_gradient: themeKey }),
+    });
+    await fetchLists();
+  }
+
+  async function handleLogout() {
+    await apiFetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+    setToken(null);
+    setUser(null);
+  }
+
+  if (bootLoading) {
+    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">正在连接 CloudToDo...</div>;
+  }
+
+  if (!user) {
+    return <AuthView onAuthed={(u) => setUser(u)} />;
+  }
+
+  const headerTitle =
+    mode.type === 'smart' ? SMART_META[mode.key].name : activeList ? activeList.name : '';
+  const headerIcon =
+    mode.type === 'smart' ? SMART_META[mode.key].icon : activeList ? activeList.icon : '';
+  const canvasTheme =
+    mode.type === 'smart' ? SMART_META[mode.key].theme : activeList?.theme_gradient || 'theme-aurora';
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex bg-white text-slate-800">
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)} className="fixed inset-0 bg-black/40 z-30 lg:hidden" />
+      )}
+
+      {/* Left Sidebar */}
+      <aside
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-[260px] bg-slate-50 border-r border-slate-200 flex flex-col justify-between p-3 transition-transform duration-200 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="space-y-3 overflow-y-auto">
+          <div className="flex items-center justify-between px-1.5 pt-1">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-indigo-600 text-white font-bold text-xs flex items-center justify-center uppercase shrink-0">
+                {user.username.slice(0, 1)}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold truncate">{user.username}</div>
+                <div className="text-[11px] text-emerald-600">已连接云端 D1</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => downloadBackupJson('user').then(() => showToast('已导出个人备份 JSON')).catch(() => showToast('导出失败'))}
+                title="导出 JSON 备份"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+              <button onClick={handleLogout} title="退出登录" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200">
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              placeholder="搜索任务..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+          </div>
+
+          <div className="space-y-1">
+            {(
+              [
+                { key: 'myday', label: '我的一天', icon: <Sun className="w-4 h-4 text-blue-500" /> },
+                { key: 'important', label: '重要', icon: <Star className="w-4 h-4 text-rose-500" /> },
+                { key: 'planned', label: '计划内', icon: <Calendar className="w-4 h-4 text-emerald-600" /> },
+              ] as const
+            ).map((item) => {
+              const active = mode.type === 'smart' && mode.key === item.key;
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => { setMode({ type: 'smart', key: item.key }); setSidebarOpen(false); }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
+                    active ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+            <button
+              onClick={() => { setMode({ type: 'calendar' }); setSidebarOpen(false); }}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
+                mode.type === 'calendar' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
+              }`}
+            >
+              <Calendar className="w-4 h-4 text-indigo-600" />
+              <span>日历与时间轴</span>
+            </button>
+          </div>
+
+          <div className="border-t border-slate-200" />
+
+          <div className="flex items-center justify-between px-2">
+            <span className="text-xs font-semibold text-slate-400">我的清单</span>
+            <button onClick={() => setJoinOpen(true)} className="text-xs font-semibold text-indigo-600 hover:underline">
+              输入共享码
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            {lists.map((l) => {
+              const active = mode.type === 'list' && mode.id === l.id;
+              return (
+                <button
+                  key={l.id}
+                  onClick={() => { setMode({ type: 'list', id: l.id }); setSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
+                    active ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span>{l.icon}</span>
+                    <span className="truncate">{l.name}</span>
+                    {Boolean(l.share_enabled) && <span className="text-[11px] px-1 rounded bg-purple-100 text-purple-700">共享</span>}
+                  </span>
+                  <span className="text-xs text-slate-400">{l.pending_count || ''}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-slate-200 space-y-1.5">
+          <button
+            onClick={() => setNewListOpen(true)}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 transition"
+          >
+            <Plus className="w-4 h-4" /> 新建自定义清单
+          </button>
+          {user.role === 'admin' && (
+            <button
+              onClick={() => { setMode({ type: 'admin' }); setSidebarOpen(false); }}
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition ${
+                mode.type === 'admin' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Shield className="w-4 h-4" /> 管理员后台
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col h-full overflow-hidden">
+        {/* Mobile Header */}
+        <div className="lg:hidden px-3 py-2.5 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
+          <button onClick={() => setSidebarOpen(true)} className="p-1.5 rounded-lg hover:bg-slate-100">
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="text-sm font-bold text-slate-800">CloudToDo</span>
+          <button onClick={() => setMode({ type: 'calendar' })} className="p-1.5 rounded-lg text-indigo-600">
+            <Calendar className="w-5 h-5" />
+          </button>
+        </div>
+
+        {mode.type === 'calendar' ? (
+          <CalendarTimelineView
+            lists={lists}
+            defaultListId={activeList?.id ?? null}
+            onChanged={() => fetchLists()}
+            onToast={showToast}
+          />
+        ) : mode.type === 'admin' ? (
+          <AdminView onToast={showToast} />
+        ) : (
+          <div className="flex-1 flex overflow-hidden">
+            <main className={`flex-1 ${canvasTheme} p-4 sm:p-6 flex flex-col justify-between overflow-y-auto`}>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 text-white">
+                  <div>
+                    <h2 className="text-2xl font-bold flex items-center gap-2 drop-shadow-sm">
+                      <span>{headerIcon}</span>
+                      <span>{headerTitle}</span>
+                    </h2>
+                    <p className="text-xs text-white/85 mt-1">{localTodayString()}</p>
+                  </div>
+
+                  {activeList && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 bg-black/20 backdrop-blur-md px-2.5 py-1.5 rounded-full">
+                        {THEME_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.key}
+                            onClick={() => handleChangeTheme(opt.key)}
+                            title={opt.label}
+                            className={`w-4 h-4 rounded-full ${opt.key} ring-1 ring-white/80 hover:scale-110 transition`}
+                          />
+                        ))}
+                      </div>
+                      {!activeList.is_default && (
+                        <button
+                          onClick={() => setShareModalList(activeList)}
+                          className="px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-md text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <Users className="w-3.5 h-3.5" /> 共享
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pending Tasks */}
+                <div className="space-y-2">
+                  {pendingTasks.length === 0 && (
+                    <div className="rounded-2xl bg-white/15 backdrop-blur-md p-6 text-center text-white text-xs">
+                      暂无待办任务，在下方快速添加一条吧
+                    </div>
+                  )}
+                  {pendingTasks.map((t) => {
+                    const doneSteps = t.steps.filter((s) => s.is_completed).length;
+                    return (
+                      <div
+                        key={t.id}
+                        onClick={() => setSelectedTaskId(t.id)}
+                        className={`todo-card cursor-pointer rounded-2xl px-4 py-3 bg-white/95 backdrop-blur-md flex items-start gap-3 shadow-sm ${
+                          selectedTaskId === t.id ? 'ring-2 ring-white bg-white shadow-lg' : ''
+                        }`}
+                      >
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleToggleComplete(t.id); }}
+                          className="mt-0.5 w-5 h-5 rounded-full border-2 border-slate-300 hover:border-indigo-500 shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-semibold text-slate-800">{t.title}</div>
+                          <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 mt-1 text-xs text-slate-500">
+                            {mode.type === 'smart' && t.list_name && <span>{t.list_name}</span>}
+                            {t.due_date && (
+                              <span className="text-indigo-600 font-medium">
+                                ⏰ {t.due_date.slice(5)} {t.due_time || '全天'}
+                              </span>
+                            )}
+                            {t.recurrence_rule !== 'none' && (
+                              <span className="text-emerald-600 font-medium">🔁 {RECURRENCE_LABELS[t.recurrence_rule]}</span>
+                            )}
+                            {t.steps.length > 0 && <span>☑️ {doneSteps}/{t.steps.length}</span>}
+                          </div>
+                        </div>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleUpdateTask(t.id, { is_important: t.is_important ? 0 : 1 }); }}
+                        >
+                          <Star className={`w-5 h-5 ${t.is_important ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Completed Accordion */}
+                {completedTasks.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <button
+                      onClick={() => setCompletedOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/20 text-white text-xs font-semibold"
+                    >
+                      <span>{completedOpen ? '▾' : '▸'}</span>
+                      <span>已完成</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/20">{completedTasks.length}</span>
+                    </button>
+                    {completedOpen &&
+                      completedTasks.map((t) => (
+                        <div
+                          key={t.id}
+                          onClick={() => setSelectedTaskId(t.id)}
+                          className="cursor-pointer rounded-2xl px-4 py-2.5 bg-white/80 flex items-center gap-3"
+                        >
+                          <button
+                            onClick={(e) => { e.stopPropagation(); handleToggleComplete(t.id); }}
+                            className="w-5 h-5 rounded-full bg-indigo-600 text-white text-xs flex items-center justify-center shrink-0"
+                          >
+                            ✓
+                          </button>
+                          <span className="text-sm line-through text-slate-400 flex-1 truncate">{t.title}</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Add Bar */}
+              <div className="mt-6 bg-white/95 backdrop-blur-md rounded-2xl p-3 shadow-xl space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <Plus className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <input
+                    type="text"
+                    placeholder="添加任务，按回车创建..."
+                    value={quickTitle}
+                    onChange={(e) => setQuickTitle(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleAddTask()}
+                    className="flex-1 bg-transparent text-sm focus:outline-none min-w-0"
+                  />
+                  <button
+                    onClick={handleAddTask}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0"
+                  >
+                    添加
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+                  {(
+                    [
+                      ['today14', '今天 14:00'],
+                      ['tonight19', '今晚 19:00'],
+                      ['tomorrow09', '明天 09:00'],
+                      ['plus1h', '1 小时后'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = quickPreset?.label === label;
+                    return (
+                      <button
+                        key={key}
+                        onClick={() => setQuickPreset(active ? null : quickTimePreset(key))}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                          active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-indigo-50'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </main>
+
+            {selectedTask && (
+              <div className="hidden md:block w-[320px] shrink-0 h-full">
+                <TaskDrawer
+                  task={selectedTask}
+                  lists={lists}
+                  onClose={() => setSelectedTaskId(null)}
+                  onUpdate={handleUpdateTask}
+                  onToggleComplete={handleToggleComplete}
+                  onDelete={handleDeleteTask}
+                  onAddStep={handleAddStep}
+                  onToggleStep={handleToggleStep}
+                  onDeleteStep={handleDeleteStep}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modals */}
+      {shareModalList && (
+        <ShareModal
+          list={shareModalList}
+          onClose={() => setShareModalList(null)}
+          onUpdated={fetchLists}
+          onToast={showToast}
+        />
+      )}
+
+      {newListOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form onSubmit={handleCreateList} className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">新建自定义清单</h3>
+              <button type="button" onClick={() => setNewListOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              autoFocus
+              placeholder="例如：家庭采购、工作计划"
+              value={newListName}
+              onChange={(e) => setNewListName(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+              创建清单
+            </button>
+          </form>
+        </div>
+      )}
+
+      {joinOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form onSubmit={handleJoinSharedList} className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">输入 6 位共享邀请码</h3>
+              <button type="button" onClick={() => setJoinOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              maxLength={6}
+              autoFocus
+              placeholder="例如 K7M9P2"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              className="w-full text-center font-mono text-xl font-bold tracking-[0.28em] uppercase py-3 rounded-2xl bg-slate-100 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+              加入共享清单
+            </button>
+          </form>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

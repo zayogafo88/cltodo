@@ -1,0 +1,40 @@
+package com.cloudtodo.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.cloudtodo.BuildConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "cloudtodo_prefs")
+
+class ServerPrefs(private val context: Context) {
+    private val keyServerUrl = stringPreferencesKey("server_url")
+    private val keyToken = stringPreferencesKey("bearer_token")
+    private val keySyncCursor = longPreferencesKey("sync_cursor")
+
+    val serverUrl: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[keyServerUrl]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
+    }
+
+    val token: Flow<String?> = context.dataStore.data.map { prefs -> prefs[keyToken] }
+    val syncCursor: Flow<Long> = context.dataStore.data.map { prefs -> prefs[keySyncCursor] ?: 0L }
+
+    suspend fun saveServerUrl(url: String) {
+        val normalized = url.trim().trimEnd('/')
+        context.dataStore.edit { it[keyServerUrl] = normalized }
+    }
+
+    suspend fun saveToken(token: String?) {
+        context.dataStore.edit {
+            if (token == null) it.remove(keyToken) else it[keyToken] = token
+        }
+    }
+
+    suspend fun saveSyncCursor(cursor: Long) {
+        context.dataStore.edit { it[keySyncCursor] = cursor }
+    }
+}

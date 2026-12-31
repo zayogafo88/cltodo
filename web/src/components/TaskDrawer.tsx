@@ -1,0 +1,192 @@
+import { useState } from 'react';
+import { Calendar, Plus, Repeat, Star, Sun, Trash2, X } from 'lucide-react';
+import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TodoList } from '../types.ts';
+
+type Props = {
+  task: TaskItem;
+  lists: TodoList[];
+  onClose: () => void;
+  onUpdate: (taskId: string, patch: Partial<TaskItem>) => Promise<void>;
+  onToggleComplete: (taskId: string) => Promise<void>;
+  onDelete: (taskId: string) => Promise<void>;
+  onAddStep: (taskId: string, title: string) => Promise<void>;
+  onToggleStep: (stepId: string, completed: boolean) => Promise<void>;
+  onDeleteStep: (stepId: string) => Promise<void>;
+};
+
+export function TaskDrawer({
+  task,
+  lists,
+  onClose,
+  onUpdate,
+  onToggleComplete,
+  onDelete,
+  onAddStep,
+  onToggleStep,
+  onDeleteStep,
+}: Props) {
+  const [stepText, setStepText] = useState('');
+  const today = localTodayString();
+  const isMyDay = task.my_day_date === today;
+
+  async function submitStep() {
+    const t = stepText.trim();
+    if (!t) return;
+    await onAddStep(task.id, t);
+    setStepText('');
+  }
+
+  return (
+    <aside className="bg-slate-50 border-l border-slate-200 flex flex-col justify-between p-4 h-full overflow-y-auto">
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-500">任务详情</span>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <button
+              onClick={() => onToggleComplete(task.id)}
+              className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition ${
+                task.is_completed ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300 hover:border-indigo-500'
+              }`}
+            >
+              {task.is_completed ? '✓' : ''}
+            </button>
+            <input
+              type="text"
+              defaultValue={task.title}
+              key={task.id + task.title}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v && v !== task.title) onUpdate(task.id, { title: v });
+              }}
+              className="flex-1 text-sm font-bold text-slate-800 bg-transparent focus:outline-none min-w-0"
+            />
+            <button onClick={() => onUpdate(task.id, { is_important: task.is_important ? 0 : 1 })}>
+              <Star className={`w-5 h-5 ${task.is_important ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+            </button>
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-slate-100">
+            {task.steps.map((s) => (
+              <div key={s.id} className="flex items-center gap-2 text-xs group">
+                <input
+                  type="checkbox"
+                  checked={Boolean(s.is_completed)}
+                  onChange={(e) => onToggleStep(s.id, e.target.checked)}
+                  className="accent-indigo-600 w-3.5 h-3.5"
+                />
+                <span className={`flex-1 ${s.is_completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>{s.title}</span>
+                <button
+                  onClick={() => onDeleteStep(s.id)}
+                  className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-500 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+            <div className="flex items-center gap-1.5 pt-1">
+              <input
+                type="text"
+                placeholder="+ 添加子任务步骤"
+                value={stepText}
+                onChange={(e) => setStepText(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && submitStep()}
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+              />
+              <button onClick={submitStep} className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100">
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={() => onUpdate(task.id, { my_day_date: isMyDay ? null : today })}
+          className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs font-semibold flex items-center justify-between transition ${
+            isMyDay ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Sun className="w-4 h-4" />
+            {isMyDay ? '已添加到「我的一天」' : '添加到「我的一天」'}
+          </span>
+          <span>{isMyDay ? '✓' : '+'}</span>
+        </button>
+
+        <div className="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-2.5">
+          <div className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5" /> 归属清单、日期与时间
+          </div>
+          <select
+            value={task.list_id}
+            onChange={(e) => onUpdate(task.id, { list_id: e.target.value })}
+            className="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700"
+          >
+            {lists.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.icon} {l.name}
+                {l.share_enabled ? ' (共享)' : ''}
+              </option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="date"
+              value={task.due_date || ''}
+              onChange={(e) => onUpdate(task.id, { due_date: e.target.value || null })}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+            />
+            <input
+              type="time"
+              value={task.due_time || ''}
+              onChange={(e) => onUpdate(task.id, { due_time: e.target.value || null })}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+            />
+          </div>
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs text-slate-500 flex items-center gap-1.5">
+              <Repeat className="w-3.5 h-3.5" /> 重复规则
+            </span>
+            <select
+              value={task.recurrence_rule}
+              onChange={(e) => onUpdate(task.id, { recurrence_rule: e.target.value as RecurrenceRule })}
+              className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium"
+            >
+              {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
+                <option key={key} value={key}>
+                  {RECURRENCE_LABELS[key]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-1.5">
+          <div className="text-xs font-semibold text-slate-500">备注</div>
+          <textarea
+            rows={4}
+            defaultValue={task.note}
+            key={task.id + '-note'}
+            onBlur={(e) => {
+              if (e.target.value !== task.note) onUpdate(task.id, { note: e.target.value });
+            }}
+            placeholder="添加任务备注..."
+            className="w-full text-xs text-slate-700 bg-transparent focus:outline-none resize-none"
+          />
+        </div>
+      </div>
+
+      <div className="pt-3 mt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-400">
+        <span>添加者：@{task.creator_username || 'me'}</span>
+        <button onClick={() => onDelete(task.id)} className="text-rose-500 hover:text-rose-600 font-semibold flex items-center gap-1">
+          <Trash2 className="w-3.5 h-3.5" /> 删除
+        </button>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,17 @@
+{
+  "name": "CloudToDo",
+  "short_name": "CloudToDo",
+  "description": "微软 To Do 自建平替 — 多端同步待办与日历时间轴",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#3b5bdb",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
