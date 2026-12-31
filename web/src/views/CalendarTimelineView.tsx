@@ -80,6 +80,17 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     defaultListId || lists.find((l) => l.is_default)?.id || lists[0]?.id || ''
   );
 
+  useEffect(() => {
+    if (defaultListId) {
+      setLastUsedListId(defaultListId);
+    }
+  }, [defaultListId]);
+
+  const originList = useMemo(
+    () => (defaultListId ? lists.find((l) => l.id === defaultListId) ?? null : null),
+    [defaultListId, lists]
+  );
+
   // Scroll lock, edge auto-scroll & drag guide
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -729,10 +740,15 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
       {/* Right Single-Scroll Timeline */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
         <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <h3 className="hidden lg:block text-base font-bold text-slate-900">
               {selectedDate} {isTodaySelected && <span className="text-xs text-indigo-600">（今天）</span>}
             </h3>
+            {originList && (
+              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold shrink-0">
+                新建默认归属：{originList.icon} {originList.name}
+              </span>
+            )}
             <span className="lg:hidden text-xs text-slate-500 truncate">
               长按空白新建 · 长按任务拖动
             </span>

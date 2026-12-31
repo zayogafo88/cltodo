@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Download,
@@ -10,6 +10,7 @@ import {
   QrCode,
   Search,
   Settings,
+  Share2,
   Shield,
   Star,
   Sun,
@@ -122,6 +123,11 @@ export default function App() {
     return [15, 17, 19, 21].includes(saved) ? saved : 17;
   });
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
+  const [calendarOriginListId, setCalendarOriginListId] = useState<string | null>(null);
+  const [confirmClearCompleted, setConfirmClearCompleted] = useState(false);
+  const completedPressTimerRef = useRef<number | null>(null);
+  const completedPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const completedLongPressedRef = useRef(false);
 
   useEffect(() => {
     if (appQrOpen) {
@@ -357,6 +363,73 @@ export default function App() {
     } catch (err) {
       setTasks(prevTasks);
       showToast(err instanceof Error ? err.message : '删除失败');
+    }
+  }
+
+  async function handleClearAllCompleted() {
+    const ids = completedTasks.map((t) => t.id);
+    if (ids.length === 0) {
+      setConfirmClearCompleted(false);
+      return;
+    }
+    const idSet = new Set(ids);
+    const prevTasks = tasks;
+    setConfirmClearCompleted(false);
+    setTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
+    if (selectedTaskId && idSet.has(selectedTaskId)) setSelectedTaskId(null);
+
+    try {
+      const results = await Promise.allSettled(
+        ids.map((id) => apiFetch(`/api/v1/tasks/${id}`, { method: 'DELETE' }))
+      );
+      const failedCount = results.filter((r) => r.status === 'rejected').length;
+      if (failedCount > 0) {
+        await fetchTasks().catch(() => {});
+        showToast(`已删除 ${ids.length - failedCount} 条，${failedCount} 条删除失败`);
+      } else {
+        showToast(`已清空 ${ids.length} 条已完成任务`);
+      }
+      fetchCountsAndLists().catch(() => {});
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : '清空失败');
+    }
+  }
+
+  function openCalendarFromCurrentView() {
+    const originId = mode.type === 'list' ? mode.id : null;
+    setCalendarOriginListId(originId);
+    setSearch('');
+    setMode({ type: 'calendar' });
+    setSidebarOpen(false);
+  }
+
+  function cancelCompletedLongPress() {
+    if (completedPressTimerRef.current !== null) {
+      window.clearTimeout(completedPressTimerRef.current);
+      completedPressTimerRef.current = null;
+    }
+    completedPressStartRef.current = null;
+  }
+
+  function handleCompletedPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    completedLongPressedRef.current = false;
+    completedPressStartRef.current = { x: e.clientX, y: e.clientY };
+    cancelCompletedLongPress();
+    completedPressTimerRef.current = window.setTimeout(() => {
+      completedLongPressedRef.current = true;
+      completedPressTimerRef.current = null;
+      navigator.vibrate?.(20);
+      setConfirmClearCompleted(true);
+    }, 550);
+  }
+
+  function handleCompletedPointerMove(e: React.PointerEvent<HTMLButtonElement>) {
+    const start = completedPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+      cancelCompletedLongPress();
     }
   }
 
@@ -718,7 +791,7 @@ export default function App() {
               );
             })}
             <button
-              onClick={() => { setSearch(''); setMode({ type: 'calendar' }); setSidebarOpen(false); }}
+              onClick={openCalendarFromCurrentView}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
                 mode.type === 'calendar' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/60 font-medium'
               }`}
@@ -777,16 +850,35 @@ export default function App() {
           <button onClick={() => setSidebarOpen(true)} className="p-1.5 rounded-lg hover:bg-slate-100">
             <Menu className="w-5 h-5" />
           </button>
-          <span className="text-sm font-bold text-slate-800 truncate px-2">CloudToDo</span>
-          <button onClick={() => { setSearch(''); setMode({ type: 'calendar' }); }} className="p-1.5 rounded-lg text-indigo-600">
-            <Calendar className="w-5 h-5" />
-          </button>
+          <span className="text-sm font-bold text-slate-800 truncate px-2">
+            {!isSearching && activeList ? `${activeList.icon} ${activeList.name}` : 'CloudToDo'}
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {!isSearching && activeList && !activeList.is_default && (
+              <button
+                type="button"
+                onClick={() => setShareModalList(activeList)}
+                title="分享清单"
+                className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
+              >
+                <Share2 className="w-5 h-5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openCalendarFromCurrentView}
+              title={activeList ? `打开日历（新建任务默认归属「${activeList.name}」）` : '打开日历时间轴'}
+              className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
+            >
+              <Calendar className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {!isSearching && mode.type === 'calendar' ? (
           <CalendarTimelineView
             lists={lists}
-            defaultListId={activeList?.id ?? null}
+            defaultListId={calendarOriginListId}
             onChanged={() => fetchCountsAndLists()}
             onToast={showToast}
           />
@@ -796,7 +888,7 @@ export default function App() {
           <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden relative">
             <main className={`flex-1 min-w-0 ${canvasTheme} flex flex-col overflow-hidden`}>
               {/* Fixed List Header */}
-              <div className="shrink-0 px-3 sm:px-6 pt-3 sm:pt-5 pb-2.5 flex flex-wrap items-start justify-between gap-2.5 text-white">
+              <div className="shrink-0 px-3 sm:px-6 pt-3 sm:pt-5 pb-2.5 flex items-start justify-between gap-2.5 text-white">
                 <div className="min-w-0">
                   <h2 className="text-xl sm:text-2xl font-bold flex items-center gap-2 drop-shadow-sm min-w-0">
                     <span className="shrink-0">{headerIcon}</span>
@@ -818,26 +910,40 @@ export default function App() {
                   <p className="text-xs text-white/85 mt-0.5">{isSearching ? `共找到 ${tasks.length} 条匹配任务` : localTodayString()}</p>
                 </div>
 
-                {!isSearching && activeList && (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 bg-black/20 backdrop-blur-md px-2.5 py-1.5 rounded-full">
-                      {THEME_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.key}
-                          onClick={() => handleChangeTheme(opt.key)}
-                          title={opt.label}
-                          className={`w-4 h-4 rounded-full ${opt.key} ring-1 ring-white/80 hover:scale-110 transition`}
-                        />
-                      ))}
-                    </div>
-                    {!activeList.is_default && (
+                {!isSearching && (
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end shrink-0">
+                    {activeList && (
+                      <div className="hidden sm:flex items-center gap-1.5 bg-black/20 backdrop-blur-md px-2.5 py-1.5 rounded-full">
+                        {THEME_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.key}
+                            onClick={() => handleChangeTheme(opt.key)}
+                            title={opt.label}
+                            className={`w-4 h-4 rounded-full ${opt.key} ring-1 ring-white/80 hover:scale-110 transition`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {activeList && !activeList.is_default && (
                       <button
+                        type="button"
                         onClick={() => setShareModalList(activeList)}
+                        title="分享清单"
                         className="px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-md text-xs font-semibold flex items-center gap-1.5"
                       >
-                        <Users className="w-3.5 h-3.5" /> 共享
+                        {activeList.share_enabled ? <Users className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                        <span>{activeList.share_enabled ? '已共享' : '分享'}</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={openCalendarFromCurrentView}
+                      title={activeList ? `打开日历（新建任务默认归属「${activeList.name}」）` : '打开日历时间轴'}
+                      className="hidden lg:inline-flex px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-md text-xs font-semibold items-center gap-1.5"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>日历</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -892,17 +998,34 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Completed Accordion */}
+                {/* Completed Accordion (Long-press header to clear all completed tasks) */}
                 {completedTasks.length > 0 && (
                   <div className="space-y-2 pt-1">
-                    <button
-                      onClick={() => setCompletedOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/20 text-white text-xs font-semibold"
-                    >
-                      <span>{completedOpen ? '▾' : '▸'}</span>
-                      <span>已完成</span>
-                      <span className="px-1.5 py-0.5 rounded bg-white/20">{completedTasks.length}</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onPointerDown={handleCompletedPointerDown}
+                        onPointerMove={handleCompletedPointerMove}
+                        onPointerUp={cancelCompletedLongPress}
+                        onPointerLeave={cancelCompletedLongPress}
+                        onPointerCancel={cancelCompletedLongPress}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (completedLongPressedRef.current) {
+                            completedLongPressedRef.current = false;
+                            return;
+                          }
+                          setCompletedOpen((v) => !v);
+                        }}
+                        title="单击折叠/展开，长按清空所有已完成任务"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/25 hover:bg-black/35 active:scale-95 text-white text-xs font-semibold select-none timeline-touch-surface transition"
+                      >
+                        <span>{completedOpen ? '▾' : '▸'}</span>
+                        <span>已完成</span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/20">{completedTasks.length}</span>
+                      </button>
+                      <span className="text-[11px] text-white/75 select-none">长按清空</span>
+                    </div>
                     {completedOpen &&
                       completedTasks.map((t) => (
                         <div
@@ -1202,6 +1325,42 @@ export default function App() {
             >
               复制服务器地址
             </button>
+          </div>
+        </div>
+      )}
+
+      {confirmClearCompleted && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-[360px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">清空所有已完成任务？</h3>
+              <button
+                type="button"
+                onClick={() => setConfirmClearCompleted(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              确定永久删除当前列表中的 <strong>{completedTasks.length}</strong> 条已完成任务吗？此操作不可撤销。
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmClearCompleted(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleClearAllCompleted}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              >
+                确认清空
+              </button>
+            </div>
           </div>
         </div>
       )}
