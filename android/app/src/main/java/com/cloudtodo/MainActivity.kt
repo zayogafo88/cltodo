@@ -284,6 +284,7 @@ private fun CloudToDoRoot(
     var shareListTarget by remember { mutableStateOf<ListEntity?>(null) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var pendingTimedCreate by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var timelineOriginListId by remember { mutableStateOf<String?>(null) }
     var timelineUndo by remember { mutableStateOf<Triple<TaskEntity, String, String>?>(null) } // task, prevTime, newTime
     var qrMode by remember { mutableStateOf("server") } // "server" | "join"
 
@@ -832,6 +833,30 @@ private fun CloudToDoRoot(
                             destination = null
                         },
                         onRefresh = { syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L) },
+                        onOpenCalendar = {
+                            timelineOriginListId = latestList?.id
+                            openAddBarOnNextList = false
+                            destination = SelectedDestination.Timeline
+                        },
+                        onClearCompleted = { completedList ->
+                            scope.launch {
+                                completedList.forEach { task ->
+                                    db.taskDao().deleteById(task.id)
+                                    AlarmScheduler.cancelReminder(context, task.id)
+                                    if (selectedTaskId == task.id) selectedTaskId = null
+                                }
+                                MyDayWidget.refreshAll(context)
+                                var failed = 0
+                                completedList.forEach { task ->
+                                    runCatching { CloudToDoApi.deleteTask(savedServerUrl, activeToken, task.id) }
+                                        .onFailure {
+                                            failed++
+                                            SyncManager.enqueueOp(db, "DELETE_TASK", task.id)
+                                        }
+                                }
+                                toast(if (failed == 0) "已清空 ${completedList.size} 条已完成任务" else "已本地清空，联网后将自动同步")
+                            }
+                        },
                         onChangeTheme = { newTheme ->
                             if (latestList != null) {
                                 scope.launch {
@@ -907,9 +932,10 @@ private fun CloudToDoRoot(
                             serverInput = savedServerUrl
                             showSettings = true
                         },
-                        onOpenDestination = {
+                        onOpenDestination = { next ->
                             openAddBarOnNextList = false
-                            destination = it
+                            if (next is SelectedDestination.Timeline) timelineOriginListId = null
+                            destination = next
                         },
                         onOpenTask = { selectedTaskId = it.id },
                         onToggleComplete = ::handleToggleComplete,
@@ -992,10 +1018,17 @@ private fun CloudToDoRoot(
         )
     }
 
-    // Timeline Quick Create Dialog (with list selector)
+    // Timeline Quick Create Dialog (with list selector defaulting to origin list!)
     pendingTimedCreate?.let { (date, time) ->
         var title by remember { mutableStateOf("") }
-        var pickedListId by remember { mutableStateOf(lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "") }
+        var pickedListId by remember(timelineOriginListId) {
+            mutableStateOf(
+                timelineOriginListId?.takeIf { id -> lists.any { it.id == id } }
+                    ?: lists.find { it.isDefault }?.id
+                    ?: lists.firstOrNull()?.id
+                    ?: ""
+            )
+        }
         AlertDialog(
             onDismissRequest = { pendingTimedCreate = null },
             containerColor = AppColors.Dialog,

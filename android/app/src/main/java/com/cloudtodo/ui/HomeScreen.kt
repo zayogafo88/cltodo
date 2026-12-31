@@ -35,12 +35,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +66,6 @@ sealed class SelectedDestination {
     data object Timeline : SelectedDestination()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     today: String,
@@ -257,113 +254,107 @@ fun HomeScreen(
                 }
             }
         } else {
-            PullToRefreshBox(
-                isRefreshing = isSyncing,
-                onRefresh = onRefresh,
-                modifier = Modifier.weight(1f)
-            ) {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    item {
-                        DarkDirectoryRow(
-                            icon = Icons.Outlined.WbSunny,
-                            iconTint = if (AppColors.IsDark) Color(0xFFD1D5DB) else Color(0xFF4B5563),
-                            title = "我的一天",
-                            count = myDayCount,
-                            onClick = { onOpenDestination(SelectedDestination.Smart("myday", "我的一天", "theme-aurora")) }
-                        )
-                    }
-                    item {
-                        DarkDirectoryRow(
-                            icon = Icons.Outlined.StarOutline,
-                            iconTint = AppColors.AccentRose,
-                            title = "重要",
-                            count = importantCount,
-                            onClick = { onOpenDestination(SelectedDestination.Smart("important", "重要", "theme-rose")) }
-                        )
-                    }
-                    item {
-                        DarkDirectoryRow(
-                            icon = Icons.Outlined.CalendarMonth,
-                            iconTint = AppColors.AccentTeal,
-                            title = "计划内",
-                            count = plannedCount,
-                            onClick = { onOpenDestination(SelectedDestination.Smart("planned", "计划内", "theme-teal")) }
-                        )
-                    }
-                    item {
-                        DarkDirectoryRow(
-                            icon = Icons.Outlined.Schedule,
-                            iconTint = AppColors.AccentBlue,
-                            title = "日历时间轴",
-                            count = 0,
-                            onClick = { onOpenDestination(SelectedDestination.Timeline) }
-                        )
-                    }
-                    defaultList?.let { def ->
-                        val defCount = tasks.count { !it.isCompleted && it.listId == def.id }
-                        item {
-                            DarkDirectoryRow(
-                                icon = Icons.Outlined.Home,
-                                iconTint = AppColors.AccentGreen,
-                                title = def.name,
-                                count = defCount,
-                                onClick = { onOpenDestination(SelectedDestination.CustomList(def)) }
-                            )
-                        }
-                    }
-
-                    item {
-                        HorizontalDivider(
-                            color = AppColors.Divider,
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-
-                    items(customLists, key = { it.id }) { list ->
-                        val count = tasks.count { !it.isCompleted && it.listId == list.id }
-                        val accent = CloudThemes.byKey(list.themeGradient).primaryColor
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenDestination(SelectedDestination.CustomList(list)) }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (list.icon.isBlank() || list.icon == "📋") {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.List,
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(23.dp)
-                                )
-                            } else {
-                                Text(list.icon, fontSize = 18.sp)
-                            }
-                            Spacer(Modifier.size(18.dp))
-                            Text(
-                                text = list.name,
-                                fontSize = 16.sp,
-                                color = AppColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (list.shareEnabled || list.memberCount > 1) {
-                                Icon(
-                                    Icons.Outlined.Group,
-                                    contentDescription = "共享",
-                                    tint = AppColors.TextMuted,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(Modifier.size(10.dp))
-                            }
-                            if (count > 0) {
-                                Text(text = "$count", fontSize = 14.sp, color = AppColors.TextSecondary)
-                            }
-                        }
-                    }
-
-                    item { Spacer(Modifier.height(16.dp)) }
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                item {
+                    DarkDirectoryRow(
+                        icon = Icons.Outlined.WbSunny,
+                        iconTint = if (AppColors.IsDark) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+                        title = "我的一天",
+                        count = myDayCount,
+                        onClick = { onOpenDestination(SelectedDestination.Smart("myday", "我的一天", "theme-aurora")) }
+                    )
                 }
+                item {
+                    DarkDirectoryRow(
+                        icon = Icons.Outlined.StarOutline,
+                        iconTint = AppColors.AccentRose,
+                        title = "重要",
+                        count = importantCount,
+                        onClick = { onOpenDestination(SelectedDestination.Smart("important", "重要", "theme-rose")) }
+                    )
+                }
+                item {
+                    DarkDirectoryRow(
+                        icon = Icons.Outlined.CalendarMonth,
+                        iconTint = AppColors.AccentTeal,
+                        title = "计划内",
+                        count = plannedCount,
+                        onClick = { onOpenDestination(SelectedDestination.Smart("planned", "计划内", "theme-teal")) }
+                    )
+                }
+                item {
+                    DarkDirectoryRow(
+                        icon = Icons.Outlined.Schedule,
+                        iconTint = AppColors.AccentBlue,
+                        title = "日历时间轴",
+                        count = 0,
+                        onClick = { onOpenDestination(SelectedDestination.Timeline) }
+                    )
+                }
+                defaultList?.let { def ->
+                    val defCount = tasks.count { !it.isCompleted && it.listId == def.id }
+                    item {
+                        DarkDirectoryRow(
+                            icon = Icons.Outlined.Home,
+                            iconTint = AppColors.AccentGreen,
+                            title = def.name,
+                            count = defCount,
+                            onClick = { onOpenDestination(SelectedDestination.CustomList(def)) }
+                        )
+                    }
+                }
+
+                item {
+                    HorizontalDivider(
+                        color = AppColors.Divider,
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+
+                items(customLists, key = { it.id }) { list ->
+                    val count = tasks.count { !it.isCompleted && it.listId == list.id }
+                    val accent = CloudThemes.byKey(list.themeGradient).primaryColor
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenDestination(SelectedDestination.CustomList(list)) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (list.icon.isBlank() || list.icon == "📋") {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.List,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        } else {
+                            Text(list.icon, fontSize = 18.sp)
+                        }
+                        Spacer(Modifier.size(18.dp))
+                        Text(
+                            text = list.name,
+                            fontSize = 16.sp,
+                            color = AppColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (list.shareEnabled || list.memberCount > 1) {
+                            Icon(
+                                Icons.Outlined.Group,
+                                contentDescription = "共享",
+                                tint = AppColors.TextMuted,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.size(10.dp))
+                        }
+                        if (count > 0) {
+                            Text(text = "$count", fontSize = 14.sp, color = AppColors.TextSecondary)
+                        }
+                    }
+                }
+
+                item { Spacer(Modifier.height(16.dp)) }
             }
         }
 

@@ -122,12 +122,28 @@ export default function App() {
     const saved = Number(localStorage.getItem('cloudtodo_font_size'));
     return [15, 17, 19, 21].includes(saved) ? saved : 17;
   });
+  const [themeMode, setThemeMode] = useState<'system' | 'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('cloudtodo_theme_mode');
+    return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+  });
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
   const [calendarOriginListId, setCalendarOriginListId] = useState<string | null>(null);
   const [confirmClearCompleted, setConfirmClearCompleted] = useState(false);
   const completedPressTimerRef = useRef<number | null>(null);
   const completedPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const completedLongPressedRef = useRef(false);
+
+  useEffect(() => {
+    localStorage.setItem('cloudtodo_theme_mode', themeMode);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = themeMode === 'dark' || (themeMode === 'system' && mq.matches);
+      document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [themeMode]);
 
   useEffect(() => {
     if (appQrOpen) {
@@ -668,6 +684,30 @@ export default function App() {
                 <>
                   <div onClick={() => setGearOpen(false)} className="fixed inset-0 z-40" />
                   <div className="fixed left-3 top-16 w-[min(260px,calc(100vw-24px))] max-h-[calc(100vh-80px)] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-2xl p-2.5 z-50 space-y-1.5">
+                    <div className="px-2 py-1.5 rounded-xl bg-slate-50 space-y-1.5">
+                      <div className="text-xs font-semibold text-slate-500">外观主题</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['system', '跟随系统'],
+                            ['light', '浅色'],
+                            ['dark', '深色'],
+                          ] as const
+                        ).map(([modeKey, label]) => (
+                          <button
+                            key={modeKey}
+                            type="button"
+                            onClick={() => setThemeMode(modeKey)}
+                            className={`py-1 rounded-lg text-xs font-semibold transition ${
+                              themeMode === modeKey ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="px-2 py-1.5 rounded-xl bg-slate-50 space-y-1.5">
                       <div className="text-xs font-semibold text-slate-500">字体大小</div>
                       <div className="grid grid-cols-4 gap-1">

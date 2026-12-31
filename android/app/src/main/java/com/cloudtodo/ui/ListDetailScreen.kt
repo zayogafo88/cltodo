@@ -2,9 +2,11 @@ package com.cloudtodo.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,7 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,7 +87,7 @@ import java.time.format.TextStyle as JavaTextStyle
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ListDetailScreen(
     title: String,
@@ -100,6 +103,8 @@ fun ListDetailScreen(
     showListNameOnCards: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenCalendar: () -> Unit,
+    onClearCompleted: (List<TaskEntity>) -> Unit,
     onChangeTheme: (String) -> Unit,
     onOpenShare: () -> Unit,
     onRenameList: () -> Unit,
@@ -119,6 +124,7 @@ fun ListDetailScreen(
     val haptic = LocalHapticFeedback.current
 
     var showCompleted by remember { mutableStateOf(true) }
+    var confirmClearCompleted by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
@@ -184,6 +190,9 @@ fun ListDetailScreen(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = accent)
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = onOpenCalendar) {
+                    Icon(Icons.Outlined.CalendarMonth, contentDescription = "日历时间轴", tint = accent)
+                }
                 if (isCustomList && !isDefaultList) {
                     IconButton(onClick = onOpenShare) {
                         Icon(Icons.Outlined.PersonAdd, contentDescription = "共享列表", tint = accent)
@@ -258,51 +267,58 @@ fun ListDetailScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Compact task rows (pull-to-refresh + swipe-to-delete on both pending & completed)
-            PullToRefreshBox(
-                isRefreshing = isSyncing,
-                onRefresh = onRefresh,
-                modifier = Modifier.weight(1f)
+            // Compact task rows (swipe-to-delete on both pending & completed; no stuck pull-to-refresh spinner)
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    items(pending, key = { it.id }) { task ->
-                        SwipeableTaskItem(
-                            task = task,
-                            accent = accent,
-                            listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
-                            onToggleComplete = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleComplete(task)
-                            },
-                            onToggleImportant = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleImportant(task)
-                            },
-                            onClick = { onOpenTaskDetail(task) },
-                            onSwipeComplete = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleComplete(task)
-                            },
-                            onSwipeDelete = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDeleteTask(task)
-                            }
-                        )
-                    }
+                items(pending, key = { it.id }) { task ->
+                    SwipeableTaskItem(
+                        task = task,
+                        accent = accent,
+                        listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                        onToggleComplete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleComplete(task)
+                        },
+                        onToggleImportant = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleImportant(task)
+                        },
+                        onClick = { onOpenTaskDetail(task) },
+                        onSwipeComplete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleComplete(task)
+                        },
+                        onSwipeDelete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDeleteTask(task)
+                        }
+                    )
+                }
 
-                    if (done.isNotEmpty()) {
-                        item {
+                if (done.isNotEmpty()) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
+                        ) {
                             Surface(
                                 color = AppColors.Surface,
                                 shape = RoundedCornerShape(8.dp),
                                 shadowElevation = if (AppColors.IsDark) 0.dp else 1.dp,
-                                onClick = { showCompleted = !showCompleted },
-                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        onClick = { showCompleted = !showCompleted },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            confirmClearCompleted = true
+                                        }
+                                    )
                             ) {
                                 Text(
                                     text = "${if (showCompleted) "⌄" else "›"}  已完成  ${done.size}",
@@ -311,36 +327,37 @@ fun ListDetailScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
-                        }
-                        if (showCompleted) {
-                            items(done, key = { it.id }) { task ->
-                                SwipeableTaskItem(
-                                    task = task,
-                                    accent = accent,
-                                    listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
-                                    onToggleComplete = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleComplete(task)
-                                    },
-                                    onToggleImportant = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleImportant(task)
-                                    },
-                                    onClick = { onOpenTaskDetail(task) },
-                                    onSwipeComplete = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleComplete(task)
-                                    },
-                                    onSwipeDelete = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onDeleteTask(task)
-                                    }
-                                )
-                            }
+                            Text("长按清空", fontSize = 11.sp, color = AppColors.TextMuted)
                         }
                     }
-                    item { Spacer(Modifier.height(76.dp)) }
+                    if (showCompleted) {
+                        items(done, key = { it.id }) { task ->
+                            SwipeableTaskItem(
+                                task = task,
+                                accent = accent,
+                                listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
+                                onToggleComplete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleComplete(task)
+                                },
+                                onToggleImportant = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleImportant(task)
+                                },
+                                onClick = { onOpenTaskDetail(task) },
+                                onSwipeComplete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleComplete(task)
+                                },
+                                onSwipeDelete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onDeleteTask(task)
+                                }
+                            )
+                        }
+                    }
                 }
+                item { Spacer(Modifier.height(76.dp)) }
             }
 
             // Keyboard-hugging inline Quick Add bar
@@ -565,6 +582,26 @@ fun ListDetailScreen(
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    if (confirmClearCompleted) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCompleted = false },
+            containerColor = AppColors.Dialog,
+            title = { Text("清空所有已完成任务？", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = { Text("确定永久删除当前列表中的 ${done.size} 条已完成任务吗？此操作不可撤销。", color = AppColors.TextSecondary, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCompleted = false
+                    onClearCompleted(done)
+                }) { Text("确认清空", color = AppColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCompleted = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
+        )
     }
 }
 

@@ -1,6 +1,7 @@
 package com.cloudtodo.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.cloudtodo.notification.AlarmScheduler
 import com.cloudtodo.widget.MyDayWidget
 import kotlinx.coroutines.sync.Mutex
@@ -102,10 +103,12 @@ object SyncManager {
 
                 val remoteLists = CloudToDoApi.fetchLists(serverUrl, token)
                 val remoteTasks = CloudToDoApi.fetchTasks(serverUrl, token, today)
-                db.listDao().clearAll()
-                db.listDao().upsertAll(remoteLists)
-                db.taskDao().clearAll()
-                db.taskDao().upsertAll(remoteTasks)
+                db.withTransaction {
+                    db.listDao().clearAll()
+                    db.listDao().upsertAll(remoteLists)
+                    db.taskDao().clearAll()
+                    db.taskDao().upsertAll(remoteTasks)
+                }
 
                 remoteTasks.forEach { task ->
                     if (task.isCompleted) {
