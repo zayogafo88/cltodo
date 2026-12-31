@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#3b5bdb" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -17,6 +17,22 @@
           var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
         } catch (e) {}
+        function syncViewport() {
+          var vv = window.visualViewport;
+          if (vv) {
+            document.documentElement.style.setProperty('--vvh', vv.height + 'px');
+            document.documentElement.style.setProperty('--vvt', vv.offsetTop + 'px');
+          } else {
+            document.documentElement.style.setProperty('--vvh', window.innerHeight + 'px');
+            document.documentElement.style.setProperty('--vvt', '0px');
+          }
+        }
+        syncViewport();
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', syncViewport);
+          window.visualViewport.addEventListener('scroll', syncViewport);
+        }
+        window.addEventListener('resize', syncViewport);
       })();
     </script>
   </head>

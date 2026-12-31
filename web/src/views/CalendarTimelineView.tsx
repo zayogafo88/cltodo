@@ -959,14 +959,17 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
 
       {/* Inline Microsoft To Do style Bottom Quick Add Bar (replaces popup modal for timeline creation!) */}
       {quickAddOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end items-center">
+        <div
+          style={{ top: 'var(--vvt, 0px)', height: 'var(--vvh, 100dvh)' }}
+          className="fixed left-0 right-0 z-50 flex flex-col justify-end items-center"
+        >
           <div
             onClick={() => setQuickAddOpen(false)}
             className="absolute inset-0 bg-black/35 backdrop-blur-[1px]"
           />
           <form
             onSubmit={submitModal}
-            className="relative z-10 w-full lg:max-w-[640px] lg:mb-5 bg-white rounded-t-2xl lg:rounded-2xl shadow-2xl px-4 pt-3.5 pb-[max(0.95rem,env(safe-area-inset-bottom))] lg:pb-3.5 space-y-2.5 border border-slate-200/80"
+            className="relative z-10 w-full lg:max-w-[640px] lg:mb-5 bg-white rounded-t-2xl lg:rounded-2xl shadow-2xl px-4 pt-3.5 pb-3 lg:pb-3.5 space-y-2.5 border-t lg:border border-slate-200/80"
           >
             <div className="flex items-center gap-2.5 w-full min-w-0">
               <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />

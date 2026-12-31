@@ -1173,12 +1173,15 @@ export default function App() {
               )}
 
               {!isSearching && mobileAddOpen && (
-                <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end">
+                <div
+                  style={{ top: 'var(--vvt, 0px)', height: 'var(--vvh, 100dvh)' }}
+                  className="lg:hidden fixed left-0 right-0 z-40 flex flex-col justify-end"
+                >
                   <div
                     onClick={() => setMobileAddOpen(false)}
                     className="absolute inset-0 bg-black/35 backdrop-blur-[1px]"
                   />
-                  <div className="relative z-10 w-full bg-white rounded-t-2xl shadow-2xl px-4 pt-3.5 pb-[max(0.9rem,env(safe-area-inset-bottom))] space-y-2.5">
+                  <div className="relative z-10 w-full bg-white rounded-t-2xl border-t border-slate-200/80 shadow-2xl px-4 pt-3.5 pb-3 space-y-2.5">
                     <div className="flex items-center gap-2.5 w-full min-w-0">
                       <span className="w-5 h-5 rounded-full border-2 border-slate-300 shrink-0" />
                       <input
