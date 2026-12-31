@@ -9,22 +9,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,155 +57,149 @@ fun AuthScreen(
     var password by remember { mutableStateOf("") }
     var inviteCode by remember { mutableStateOf("") }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = AppColors.AccentBlue,
+        unfocusedBorderColor = AppColors.Divider,
+        focusedTextColor = AppColors.TextPrimary,
+        unfocusedTextColor = AppColors.TextPrimary,
+        focusedLabelColor = AppColors.AccentBlue,
+        unfocusedLabelColor = AppColors.TextSecondary,
+        focusedContainerColor = AppColors.Surface,
+        unfocusedContainerColor = AppColors.Surface
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CloudThemes.byKey("theme-aurora").brush)
-            .padding(20.dp),
+            .background(AppColors.Background)
+            .statusBarsPadding()
+            .imePadding()
+            .padding(22.dp),
         contentAlignment = Alignment.Center
     ) {
-        Card(
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = AppColors.AccentBlue,
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(30.dp))
+                }
+            }
+            Text("CloudToDo", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary)
+            Text("微软 To Do 自建平替 · 多端同步", fontSize = 13.sp, color = AppColors.TextSecondary)
+
+            Spacer(Modifier.height(4.dp))
+
+            Row(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxWidth()
+                    .background(AppColors.Surface, RoundedCornerShape(10.dp))
+                    .padding(4.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF3B5BDB),
-                    modifier = Modifier.size(56.dp)
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (!isRegister) AppColors.Dialog else Color.Transparent,
+                    modifier = Modifier.weight(1f),
+                    onClick = { isRegister = false }
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                    Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                        Text("登录", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (!isRegister) AppColors.AccentBlue else AppColors.TextSecondary)
                     }
                 }
-                Text("CloudToDo", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0F172A))
-                Text("微软 To Do 自建平替 · 多端同步", fontSize = 13.sp, color = Color(0xFF64748B))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFF1F5F9), RoundedCornerShape(14.dp))
-                        .padding(4.dp)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isRegister) AppColors.Dialog else Color.Transparent,
+                    modifier = Modifier.weight(1f),
+                    onClick = { isRegister = true }
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (!isRegister) Color.White else Color.Transparent,
-                        shadowElevation = if (!isRegister) 2.dp else 0.dp,
-                        modifier = Modifier.weight(1f),
-                        onClick = { isRegister = false }
-                    ) {
-                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("登录", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (!isRegister) Color(0xFF3B5BDB) else Color(0xFF64748B))
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isRegister) Color.White else Color.Transparent,
-                        shadowElevation = if (isRegister) 2.dp else 0.dp,
-                        modifier = Modifier.weight(1f),
-                        onClick = { isRegister = true }
-                    ) {
-                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("邀请注册", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (isRegister) Color(0xFF3B5BDB) else Color(0xFF64748B))
-                        }
+                    Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                        Text("邀请注册", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (isRegister) AppColors.AccentBlue else AppColors.TextSecondary)
                     }
                 }
+            }
 
-                // Server URL + QR Scanner Button
+            OutlinedTextField(
+                value = serverUrl,
+                onValueChange = onServerUrlChange,
+                label = { Text("服务器地址 (Worker URL)") },
+                singleLine = true,
+                colors = fieldColors,
+                trailingIcon = {
+                    IconButton(onClick = onScanQr) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码录入地址", tint = AppColors.AccentBlue)
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            TextButton(onClick = onScanQr, modifier = Modifier.align(Alignment.End)) {
+                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = AppColors.AccentBlue, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("扫码录入服务器地址", fontSize = 13.sp, color = AppColors.AccentBlue)
+            }
+
+            if (isRegister) {
                 OutlinedTextField(
-                    value = serverUrl,
-                    onValueChange = onServerUrlChange,
-                    label = { Text("服务器地址 (Worker URL)") },
+                    value = inviteCode,
+                    onValueChange = { inviteCode = it.uppercase() },
+                    label = { Text("注册邀请码") },
                     singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = onScanQr) {
-                            Icon(
-                                Icons.Default.QrCodeScanner,
-                                contentDescription = "扫码录入地址",
-                                tint = Color(0xFF3B5BDB)
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
 
-                TextButton(onClick = onScanQr, modifier = Modifier.align(Alignment.End)) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("扫码录入服务器地址", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("用户名") },
+                singleLine = true,
+                colors = fieldColors,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("密码") },
+                singleLine = true,
+                colors = fieldColors,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(color = Color(0xFF2B1416), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(errorMessage, color = AppColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
                 }
+            }
 
-                if (isRegister) {
-                    OutlinedTextField(
-                        value = inviteCode,
-                        onValueChange = { inviteCode = it.uppercase() },
-                        label = { Text("注册邀请码（可选/按后台设置）") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("用户名") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        color = Color(0xFFFEF2F2),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            color = Color(0xFFDC2626),
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        if (isRegister) onRegister(username, password, inviteCode)
-                        else onLogin(username, password)
-                    },
-                    enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B5BDB)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(if (isRegister) "注册并登录" else "登录 CloudToDo", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    }
+            Button(
+                onClick = {
+                    if (isRegister) onRegister(username, password, inviteCode)
+                    else onLogin(username, password)
+                },
+                enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = Color.Black),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(if (isRegister) "注册并登录" else "登录 CloudToDo", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

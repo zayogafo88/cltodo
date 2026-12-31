@@ -80,7 +80,6 @@ fun CalendarTimelineScreen(
     val allDayTasks = remember(dayTasks) { dayTasks.filter { it.dueTime.isNullOrBlank() } }
     val timedTasks = remember(dayTasks) { dayTasks.filter { !it.dueTime.isNullOrBlank() } }
 
-    // 7-day strip centered around selected date's Monday..Sunday
     val weekStart = selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
     val weekDays = (0L..6L).map { weekStart.plusDays(it) }
 
@@ -95,60 +94,52 @@ fun CalendarTimelineScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(AppColors.Background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = AppColors.AccentBlue)
                 }
                 Text(
                     text = "${selectedDate.year}年${selectedDate.monthValue}月",
                     fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A),
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFFF1F5F9),
-                    onClick = { selectedDate = today }
-                ) {
+                Surface(shape = RoundedCornerShape(999.dp), color = AppColors.Surface, onClick = { selectedDate = today }) {
                     Text(
                         "今天",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF2563EB),
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.AccentBlue,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
                 Spacer(Modifier.size(8.dp))
                 Row(
                     modifier = Modifier
-                        .background(Color(0xFFF1F5F9), RoundedCornerShape(999.dp))
+                        .background(AppColors.Surface, RoundedCornerShape(999.dp))
                         .padding(3.dp)
                 ) {
                     listOf(10, 15, 30).forEach { m ->
                         val active = snapMinutes == m
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (active) Color.White else Color.Transparent,
-                            shadowElevation = if (active) 1.dp else 0.dp,
+                            color = if (active) AppColors.Dialog else Color.Transparent,
                             onClick = { snapMinutes = m }
                         ) {
                             Text(
                                 "${m}分",
                                 fontSize = 11.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                color = if (active) Color(0xFF2563EB) else Color(0xFF64748B),
+                                color = if (active) AppColors.AccentBlue else AppColors.TextSecondary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -156,11 +147,9 @@ fun CalendarTimelineScreen(
                 }
             }
 
-            // 7-day calendar strip with pending badges
+            // 7-day strip
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
                 weekDays.forEach { d ->
@@ -169,16 +158,9 @@ fun CalendarTimelineScreen(
                     val count = tasks.count { !it.isCompleted && it.dueDate == d.toString() }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { selectedDate = d }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedDate = d }.padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            text = d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.SIMPLIFIED_CHINESE),
-                            fontSize = 11.sp,
-                            color = Color(0xFF94A3B8)
-                        )
+                        Text(d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.SIMPLIFIED_CHINESE), fontSize = 11.sp, color = AppColors.TextMuted)
                         Spacer(Modifier.height(4.dp))
                         Box(
                             modifier = Modifier
@@ -186,8 +168,8 @@ fun CalendarTimelineScreen(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        isSelected -> Color(0xFF2563EB)
-                                        isToday -> Color(0xFFEFF6FF)
+                                        isSelected -> AppColors.AccentBlue
+                                        isToday -> AppColors.Surface
                                         else -> Color.Transparent
                                     }
                                 ),
@@ -198,9 +180,9 @@ fun CalendarTimelineScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
-                                    isSelected -> Color.White
-                                    isToday -> Color(0xFF2563EB)
-                                    else -> Color(0xFF1F2937)
+                                    isSelected -> Color.Black
+                                    isToday -> AppColors.AccentBlue
+                                    else -> AppColors.TextPrimary
                                 }
                             )
                         }
@@ -209,14 +191,14 @@ fun CalendarTimelineScreen(
                             text = if (count > 0) "$count" else "",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color(0xFF2563EB) else Color(0xFFEF4444)
+                            color = if (isSelected) AppColors.AccentBlue else AppColors.AccentRose
                         )
                     }
                 }
             }
 
             // All-day strip
-            Surface(color = Color(0xFFF8FAFC), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = AppColors.Surface, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -225,21 +207,20 @@ fun CalendarTimelineScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("全天", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF64748B))
+                    Text("全天", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextSecondary)
                     if (allDayTasks.isEmpty()) {
-                        Text("无全天任务", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                        Text("无全天任务", fontSize = 12.sp, color = AppColors.TextMuted)
                     } else {
                         allDayTasks.forEach { t ->
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.White,
-                                shadowElevation = 1.dp,
+                                shape = RoundedCornerShape(6.dp),
+                                color = AppColors.Dialog,
                                 onClick = { onOpenTask(t) }
                             ) {
                                 Text(
                                     t.title,
                                     fontSize = 12.sp,
-                                    color = if (t.isCompleted) Color(0xFF94A3B8) else Color(0xFF1E293B),
+                                    color = if (t.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
                                     textDecoration = if (t.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
@@ -248,60 +229,35 @@ fun CalendarTimelineScreen(
                     }
                 }
             }
-            HorizontalDivider(color = Color(0xFFE2E8F0))
+            HorizontalDivider(color = AppColors.Divider)
 
-            // Scrollable vertical hourly timeline
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height((24 * HOUR_HEIGHT_DP).dp)
-                ) {
-                    // Hour grid lines
+            Box(modifier = Modifier.weight(1f).verticalScroll(scrollState)) {
+                Box(modifier = Modifier.fillMaxWidth().height((24 * HOUR_HEIGHT_DP).dp)) {
                     for (h in 0..23) {
-                        val yOffset = (h * HOUR_HEIGHT_DP).dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(HOUR_HEIGHT_DP.dp)
-                                .offset(y = yOffset)
-                                .clickable {
-                                    onAddTimedTask(selectedKey, String.format(Locale.US, "%02d:00", h))
-                                }
+                                .offset(y = (h * HOUR_HEIGHT_DP).dp)
+                                .clickable { onAddTimedTask(selectedKey, String.format(Locale.US, "%02d:00", h)) }
                         ) {
                             Text(
                                 text = String.format(Locale.US, "%02d:00", h),
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFF94A3B8),
-                                modifier = Modifier
-                                    .width(54.dp)
-                                    .padding(start = 10.dp, top = 2.dp)
+                                color = AppColors.TextMuted,
+                                modifier = Modifier.width(54.dp).padding(start = 10.dp, top = 2.dp)
                             )
                             Box(modifier = Modifier.weight(1f)) {
-                                HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                                HorizontalDivider(color = AppColors.RuleLine, thickness = 1.dp)
                             }
                         }
                     }
 
-                    // Current time red line
                     if (selectedDate == today) {
                         val redY = ((nowMinutes / 60f) * HOUR_HEIGHT_DP).dp
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .offset(y = redY),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = Color(0xFFEF4444),
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.padding(start = 6.dp)
-                            ) {
+                        Row(modifier = Modifier.fillMaxWidth().offset(y = redY), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = AppColors.Danger, shape = RoundedCornerShape(999.dp), modifier = Modifier.padding(start = 6.dp)) {
                                 Text(
                                     text = String.format(Locale.US, "%02d:%02d", now.hour, now.minute),
                                     color = Color.White,
@@ -311,24 +267,22 @@ fun CalendarTimelineScreen(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
-                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444)))
-                            Box(modifier = Modifier.weight(1f).height(2.dp).background(Color(0xFFEF4444)))
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AppColors.Danger))
+                            Box(modifier = Modifier.weight(1f).height(2.dp).background(AppColors.Danger))
                         }
                     }
 
-                    // Pastel task blocks
                     timedTasks.forEach { task ->
                         val h = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: 9
                         val m = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: 0
                         val startMins = h * 60 + m
                         val topDp = ((startMins / 60f) * HOUR_HEIGHT_DP).dp
                         val heightDp = ((task.durationMinutes.coerceAtLeast(35) / 60f) * HOUR_HEIGHT_DP).dp
-                        val accent = if (task.isCompleted) Color(0xFF94A3B8) else if (task.isImportant) Color(0xFFE11D48) else Color(0xFF3B5BDB)
-                        val bg = if (task.isCompleted) Color(0xFFF1F5F9) else if (task.isImportant) Color(0xFFFFF1F2) else Color(0xFFEFF6FF)
+                        val accent = if (task.isCompleted) AppColors.TextMuted else if (task.isImportant) AppColors.AccentRose else AppColors.AccentBlue
 
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = bg,
+                            shape = RoundedCornerShape(6.dp),
+                            color = AppColors.Surface,
                             modifier = Modifier
                                 .padding(start = 60.dp, end = 12.dp)
                                 .fillMaxWidth()
@@ -344,33 +298,31 @@ fun CalendarTimelineScreen(
                                         .size(19.dp)
                                         .clip(CircleShape)
                                         .background(if (task.isCompleted) accent else Color.Transparent)
-                                        .border(1.6.dp, accent, CircleShape)
+                                        .border(1.5.dp, accent, CircleShape)
                                         .clickable { onToggleComplete(task) },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (task.isCompleted) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                    if (task.isCompleted) Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(12.dp))
                                 }
                                 Spacer(Modifier.size(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = task.title,
                                         fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (task.isCompleted) Color(0xFF64748B) else Color(0xFF0F172A),
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
                                     )
-                                    listNameById[task.listId]?.let {
-                                        Text(it, fontSize = 11.sp, color = Color(0xFF64748B), maxLines = 1)
-                                    }
+                                    listNameById[task.listId]?.let { Text(it, fontSize = 11.sp, color = AppColors.TextSecondary, maxLines = 1) }
                                 }
                                 Text(
                                     text = task.dueTime ?: "",
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = accent,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     modifier = Modifier.padding(end = 10.dp)
                                 )
                             }
@@ -388,12 +340,9 @@ fun CalendarTimelineScreen(
                 }, now.hour, now.minute, true).show()
             },
             shape = CircleShape,
-            containerColor = Color(0xFF2563EB),
-            contentColor = Color.White,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .size(56.dp)
+            containerColor = AppColors.AccentBlue,
+            contentColor = Color.Black,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp)
         ) {
             Icon(Icons.Default.Add, contentDescription = "新建日程", modifier = Modifier.size(26.dp))
         }

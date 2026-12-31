@@ -1,5 +1,7 @@
 package com.cloudtodo.ui
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,30 +24,39 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,17 +64,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.TaskEntity
+import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle as JavaTextStyle
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,36 +100,76 @@ fun ListDetailScreen(
     onOpenShare: () -> Unit,
     onRenameList: () -> Unit,
     onDeleteList: () -> Unit,
-    onAddTask: (title: String, dueDate: String?, dueTime: String?) -> Unit,
+    onAddTask: (title: String, dueDate: String?, dueTime: String?, recurrence: String) -> Unit,
     onToggleComplete: (TaskEntity) -> Unit,
     onToggleImportant: (TaskEntity) -> Unit,
     onOpenTaskDetail: (TaskEntity) -> Unit,
     onDeleteTask: (TaskEntity) -> Unit
 ) {
+    val context = LocalContext.current
     val preset = CloudThemes.byKey(themeKey)
+    val accent = preset.primaryColor
     val today = remember { LocalDate.now() }
+    val tomorrow = remember { today.plusDays(1) }
+    val nextMonday = remember { today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)) }
     val haptic = LocalHapticFeedback.current
 
     var showCompleted by remember { mutableStateOf(true) }
     var showThemeSheet by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    var showQuickAddSheet by remember { mutableStateOf(false) }
+
+    // Inline Microsoft To Do keyboard-hugging Quick Add bar
+    var addBarOpen by remember { mutableStateOf(false) }
+    var newTitle by remember { mutableStateOf("") }
+    var newDueDate by remember { mutableStateOf<String?>(null) }
+    var newDueTime by remember { mutableStateOf<String?>(null) }
+    var newRecurrence by remember { mutableStateOf("none") }
+    var showDueMenu by remember { mutableStateOf(false) }
+    var showRemindMenu by remember { mutableStateOf(false) }
+    var showRepeatMenu by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(addBarOpen) {
+        if (addBarOpen) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     val pending = tasks.filter { !it.isCompleted }
     val done = tasks.filter { it.isCompleted }
 
+    fun submitNewTask() {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        onAddTask(trimmed, newDueDate, newDueTime, newRecurrence)
+        newTitle = ""
+        newDueDate = null
+        newDueTime = null
+        newRecurrence = "none"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(preset.brush)
+            .background(AppColors.Background)
     ) {
+        // Subtle notebook horizontal ruled lines behind empty list area
+        Column(modifier = Modifier.fillMaxSize()) {
+            Spacer(Modifier.height(140.dp))
+            repeat(18) {
+                Spacer(Modifier.height(54.dp))
+                HorizontalDivider(color = AppColors.RuleLine, thickness = 1.dp, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
-            // Minimal edge-to-edge top app bar
+            // Top bar matching Screenshot 3 & 14
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -119,40 +177,45 @@ fun ListDetailScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = accent)
                 }
                 Spacer(Modifier.weight(1f))
                 if (isCustomList && !isDefaultList) {
                     IconButton(onClick = onOpenShare) {
-                        Icon(Icons.Outlined.PersonAdd, contentDescription = "共享清单", tint = Color.White)
+                        Icon(Icons.Outlined.PersonAdd, contentDescription = "共享列表", tint = accent)
                     }
                 }
                 if (isCustomList) {
-                    IconButton(onClick = { showThemeSheet = true }) {
-                        Icon(Icons.Outlined.Palette, contentDescription = "切换主题", tint = Color.White)
-                    }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = Color.White)
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = accent)
                         }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                            modifier = Modifier.background(AppColors.Dialog)
+                        ) {
                             if (!isDefaultList) {
                                 DropdownMenuItem(
-                                    text = { Text("共享清单 / 管理成员") },
-                                    onClick = { showMenu = false; onOpenShare() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("重命名与更换图标") },
+                                    leadingIcon = { Icon(Icons.Outlined.Edit, null, tint = AppColors.TextSecondary) },
+                                    text = { Text("重命名列表", color = AppColors.TextPrimary) },
                                     onClick = { showMenu = false; onRenameList() }
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("更改渐变主题") },
+                                leadingIcon = { Icon(Icons.Outlined.Palette, null, tint = AppColors.TextSecondary) },
+                                text = { Text("更改主题", color = AppColors.TextPrimary) },
                                 onClick = { showMenu = false; showThemeSheet = true }
                             )
                             if (!isDefaultList) {
                                 DropdownMenuItem(
-                                    text = { Text("删除此清单", color = Color(0xFFDC2626)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Share, null, tint = AppColors.TextSecondary) },
+                                    text = { Text("共享列表", color = AppColors.TextPrimary) },
+                                    onClick = { showMenu = false; onOpenShare() }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = AppColors.Danger) },
+                                    text = { Text("删除列表", color = AppColors.Danger) },
                                     onClick = { showMenu = false; onDeleteList() }
                                 )
                             }
@@ -161,35 +224,28 @@ fun ListDetailScreen(
                 }
             }
 
-            // Large clean title header matching Microsoft To Do Android
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+            // Large colored title matching Screenshot 3
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
                 Text(
                     text = title,
                     fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    fontWeight = FontWeight.Medium,
+                    color = accent
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = subtitle,
-                        fontSize = 14.sp,
-                        color = Color.White.copy(alpha = 0.88f)
-                    )
-                    if (isShared) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(999.dp),
-                            onClick = onOpenShare
-                        ) {
+                if (isShared || subtitle.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Text(subtitle, fontSize = 12.sp, color = AppColors.TextMuted)
+                        if (isShared) {
                             Text(
-                                text = "共享中",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                text = "· 共享中",
+                                fontSize = 12.sp,
+                                color = accent,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable { onOpenShare() }
                             )
                         }
                     }
@@ -198,12 +254,12 @@ fun ListDetailScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Compact 10dp rounded white cards with tight 5dp spacing + Swipe gestures
+            // Compact dark task rows matching Screenshots 13 & 14
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 items(pending, key = { it.id }) { task ->
                     val dismissState = rememberSwipeToDismissBoxState(
@@ -227,12 +283,11 @@ fun ListDetailScreen(
                         state = dismissState,
                         backgroundContent = {
                             val isComplete = dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-                            val bg = if (isComplete) Color(0xFF10B981) else Color(0xFFEF4444)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(bg)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isComplete) AppColors.AccentGreen else AppColors.Danger)
                                     .padding(horizontal = 18.dp),
                                 contentAlignment = if (isComplete) Alignment.CenterStart else Alignment.CenterEnd
                             ) {
@@ -244,8 +299,9 @@ fun ListDetailScreen(
                             }
                         }
                     ) {
-                        CompactTaskRow(
+                        DarkTaskRow(
                             task = task,
+                            accent = accent,
                             listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
                             onToggleComplete = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -263,24 +319,24 @@ fun ListDetailScreen(
                 if (done.isNotEmpty()) {
                     item {
                         Surface(
-                            color = Color.Black.copy(alpha = 0.24f),
-                            shape = RoundedCornerShape(8.dp),
+                            color = AppColors.Surface,
+                            shape = RoundedCornerShape(6.dp),
                             onClick = { showCompleted = !showCompleted },
-                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
                         ) {
                             Text(
-                                text = "${if (showCompleted) "⌄" else "›"}  已完成   ${done.size}",
-                                color = Color.White,
+                                text = "${if (showCompleted) "⌄" else "›"}  已完成  ${done.size}",
+                                color = AppColors.TextSecondary,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
                     if (showCompleted) {
                         items(done, key = { it.id }) { task ->
-                            CompactTaskRow(
+                            DarkTaskRow(
                                 task = task,
+                                accent = accent,
                                 listLabel = if (showListNameOnCards) listNameById[task.listId] else null,
                                 onToggleComplete = { onToggleComplete(task) },
                                 onToggleImportant = { onToggleImportant(task) },
@@ -289,150 +345,213 @@ fun ListDetailScreen(
                         }
                     }
                 }
-
-                item { Spacer(Modifier.height(88.dp)) }
+                item { Spacer(Modifier.height(76.dp)) }
             }
-        }
 
-        // Single clean Microsoft To Do circular FAB (no bulky permanent bottom bar!)
-        FloatingActionButton(
-            onClick = { showQuickAddSheet = true },
-            shape = CircleShape,
-            containerColor = preset.primaryColor,
-            contentColor = Color.White,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(20.dp)
-                .size(58.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "添加任务", modifier = Modifier.size(28.dp))
-        }
-    }
-
-    // Lightweight Quick-Add Bottom Sheet (hugs soft keyboard via imePadding)
-    if (showQuickAddSheet) {
-        var newTitle by remember { mutableStateOf("") }
-        var selectedPreset by remember { mutableStateOf<String?>(null) }
-
-        ModalBottomSheet(onDismissRequest = { showQuickAddSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = newTitle,
-                        onValueChange = { newTitle = it },
-                        placeholder = { Text("添加任务...", fontSize = 16.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = if (newTitle.isNotBlank()) preset.primaryColor else Color(0xFFE2E8F0),
-                        onClick = {
-                            val trimmed = newTitle.trim()
-                            if (trimmed.isNotEmpty()) {
-                                val (d, tm) = when (selectedPreset) {
-                                    "今天 14:00" -> today.toString() to "14:00"
-                                    "今晚 19:00" -> today.toString() to "19:00"
-                                    "明天 09:00" -> today.plusDays(1).toString() to "09:00"
-                                    "1 小时后" -> {
-                                        val plus = LocalTime.now().plusHours(1)
-                                        today.toString() to plus.format(DateTimeFormatter.ofPattern("HH:mm"))
-                                    }
-                                    else -> null to null
-                                }
-                                onAddTask(trimmed, d, tm)
-                                showQuickAddSheet = false
-                            }
-                        },
-                        modifier = Modifier.size(46.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Add, contentDescription = "创建", tint = Color.White)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("今天 14:00", "今晚 19:00", "明天 09:00", "1 小时后").forEach { label ->
-                        val active = selectedPreset == label
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) preset.primaryColor.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
-                            onClick = { selectedPreset = if (active) null else label }
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) preset.primaryColor else Color(0xFF475569),
-                                fontSize = 13.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-            }
-        }
-    }
-
-    // Theme Picker Bottom Sheet
-    if (showThemeSheet) {
-        ModalBottomSheet(onDismissRequest = { showThemeSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("选择清单主题", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    CloudThemes.presets.forEach { t ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                onChangeTheme(t.key)
-                                showThemeSheet = false
-                            }
-                        ) {
+            // Keyboard-hugging inline Quick Add bar matching Screenshots 9, 10, 11, 12, 13
+            if (addBarOpen) {
+                Surface(color = AppColors.SurfaceElevated, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(t.brush)
-                                    .border(
-                                        width = if (t.key == themeKey) 3.dp else 0.dp,
-                                        color = Color(0xFF0F172A),
-                                        shape = CircleShape
-                                    )
+                                    .size(22.dp)
+                                    .border(1.5.dp, AppColors.TextMuted, CircleShape)
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(t.label, fontSize = 11.sp, color = Color(0xFF475569))
+                            Spacer(Modifier.size(12.dp))
+                            BasicTextField(
+                                value = newTitle,
+                                onValueChange = { newTitle = it },
+                                textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                                cursorBrush = SolidColor(accent),
+                                singleLine = true,
+                                decorationBox = { inner ->
+                                    if (newTitle.isEmpty()) Text("添加任务", color = AppColors.TextMuted, fontSize = 16.sp)
+                                    inner()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(focusRequester)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (newTitle.isNotBlank()) accent else Color(0xFF333336),
+                                onClick = { submitNewTask() },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.ArrowUpward,
+                                        contentDescription = "添加",
+                                        tint = if (newTitle.isNotBlank()) Color.Black else AppColors.TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // 截止日期 Dropdown
+                            Box {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { showDueMenu = true }.padding(vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.CalendarMonth, null, tint = if (newDueDate != null) accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        text = newDueDate ?: "设置截止日期",
+                                        fontSize = 13.sp,
+                                        color = if (newDueDate != null) accent else AppColors.TextSecondary
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showDueMenu,
+                                    onDismissRequest = { showDueMenu = false },
+                                    modifier = Modifier.background(AppColors.Dialog)
+                                ) {
+                                    val todayDow = today.dayOfWeek.getDisplayName(JavaTextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
+                                    val tmrDow = tomorrow.dayOfWeek.getDisplayName(JavaTextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
+                                    DropdownMenuItem(text = { Text("今天 ($todayDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = today.toString(); showDueMenu = false })
+                                    DropdownMenuItem(text = { Text("明天 ($tmrDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = tomorrow.toString(); showDueMenu = false })
+                                    DropdownMenuItem(text = { Text("下周 (星期一)", color = AppColors.TextPrimary) }, onClick = { newDueDate = nextMonday.toString(); showDueMenu = false })
+                                    DropdownMenuItem(text = { Text("选择日期", color = AppColors.TextPrimary) }, onClick = {
+                                        showDueMenu = false
+                                        DatePickerDialog(context, { _, y, mZero, d ->
+                                            newDueDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
+                                        }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                    })
+                                }
+                            }
+
+                            // 提醒我 Dropdown
+                            Box {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { showRemindMenu = true }.padding(vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Notifications, null, tint = if (newDueTime != null) accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        text = newDueTime ?: "提醒我",
+                                        fontSize = 13.sp,
+                                        color = if (newDueTime != null) accent else AppColors.TextSecondary
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showRemindMenu,
+                                    onDismissRequest = { showRemindMenu = false },
+                                    modifier = Modifier.background(AppColors.Dialog)
+                                ) {
+                                    DropdownMenuItem(text = { Text("今日晚些时候 (22:00)", color = AppColors.TextPrimary) }, onClick = { newDueDate = today.toString(); newDueTime = "22:00"; showRemindMenu = false })
+                                    DropdownMenuItem(text = { Text("明天 (09:00)", color = AppColors.TextPrimary) }, onClick = { newDueDate = tomorrow.toString(); newDueTime = "09:00"; showRemindMenu = false })
+                                    DropdownMenuItem(text = { Text("下周 (周一 09:00)", color = AppColors.TextPrimary) }, onClick = { newDueDate = nextMonday.toString(); newDueTime = "09:00"; showRemindMenu = false })
+                                    DropdownMenuItem(text = { Text("选择日期和时间", color = AppColors.TextPrimary) }, onClick = {
+                                        showRemindMenu = false
+                                        DatePickerDialog(context, { _, y, mZero, d ->
+                                            val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
+                                            TimePickerDialog(context, { _, h, min ->
+                                                newDueDate = pickedDate
+                                                newDueTime = String.format(Locale.US, "%02d:%02d", h, min)
+                                            }, 9, 0, true).show()
+                                        }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                    })
+                                }
+                            }
+
+                            // 重复 Dropdown
+                            Box {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { showRepeatMenu = true }.padding(vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Repeat, null, tint = if (newRecurrence != "none") accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        text = if (newRecurrence != "none") (CloudThemes.recurrenceLabels[newRecurrence] ?: "重复") else "重复",
+                                        fontSize = 13.sp,
+                                        color = if (newRecurrence != "none") accent else AppColors.TextSecondary
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showRepeatMenu,
+                                    onDismissRequest = { showRepeatMenu = false },
+                                    modifier = Modifier.background(AppColors.Dialog)
+                                ) {
+                                    CloudThemes.recurrenceLabels.forEach { (key, label) ->
+                                        DropdownMenuItem(
+                                            text = { Text(label, color = AppColors.TextPrimary) },
+                                            onClick = { newRecurrence = key; showRepeatMenu = false }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+            }
+        }
+
+        // Single clean circular accent FAB (hidden when add bar is open)
+        if (!addBarOpen) {
+            FloatingActionButton(
+                onClick = { addBarOpen = true },
+                shape = CircleShape,
+                containerColor = accent,
+                contentColor = Color.Black,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(18.dp)
+                    .size(56.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "添加任务", modifier = Modifier.size(26.dp))
+            }
+        }
+    }
+
+    if (showThemeSheet) {
+        ModalBottomSheet(onDismissRequest = { showThemeSheet = false }, containerColor = AppColors.Dialog) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text("选择主题颜色", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    CloudThemes.presets.forEach { t ->
+                        val selected = t.key == themeKey
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(t.primaryColor)
+                                .clickable { onChangeTheme(t.key); showThemeSheet = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
 }
 
 @Composable
-private fun CompactTaskRow(
+private fun DarkTaskRow(
     task: TaskEntity,
+    accent: Color,
     listLabel: String?,
     onToggleComplete: () -> Unit,
     onToggleImportant: () -> Unit,
@@ -440,9 +559,8 @@ private fun CompactTaskRow(
 ) {
     val steps = remember(task.stepsJson) { task.parseSteps() }
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (task.isCompleted) Color.White.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.96f),
-        shadowElevation = if (task.isCompleted) 0.dp else 1.5.dp,
+        shape = RoundedCornerShape(6.dp),
+        color = AppColors.Surface,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -450,56 +568,55 @@ private fun CompactTaskRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(if (task.isCompleted) Color(0xFF3B5BDB) else Color.Transparent)
-                    .border(
-                        width = 1.6.dp,
-                        color = if (task.isCompleted) Color(0xFF3B5BDB) else Color(0xFF6B7280),
-                        shape = CircleShape
-                    )
+                    .background(if (task.isCompleted) accent else Color.Transparent)
+                    .border(1.5.dp, if (task.isCompleted) accent else AppColors.TextSecondary, CircleShape)
                     .clickable(onClick = onToggleComplete),
                 contentAlignment = Alignment.Center
             ) {
                 if (task.isCompleted) {
-                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
                 }
             }
-            Spacer(Modifier.size(13.dp))
+            Spacer(Modifier.size(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = task.title,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = if (task.isCompleted) Color(0xFF6B7280) else Color(0xFF111827),
+                    color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
                 )
-                val metaParts = buildList {
-                    if (!listLabel.isNullOrBlank()) add(listLabel)
-                    if (!task.dueDate.isNullOrBlank()) add("${task.dueDate.takeLast(5)} ${task.dueTime ?: "全天"}")
-                    if (task.recurrenceRule != "none") add(CloudThemes.recurrenceLabels[task.recurrenceRule] ?: task.recurrenceRule)
-                    if (steps.isNotEmpty()) add("${steps.count { it.isCompleted }}/${steps.size} 步")
-                    if (task.note.isNotBlank()) add("备注")
-                }
-                if (metaParts.isNotEmpty()) {
-                    Text(
-                        text = metaParts.joinToString(" · "),
-                        fontSize = 12.sp,
-                        color = Color(0xFF6B7280),
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
+                val hasMeta = !listLabel.isNullOrBlank() || !task.dueDate.isNullOrBlank() || task.recurrenceRule != "none" || steps.isNotEmpty() || task.note.isNotBlank()
+                if (hasMeta) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 3.dp)
+                    ) {
+                        listLabel?.let { Text(it, fontSize = 12.sp, color = AppColors.TextSecondary) }
+                        if (!task.dueDate.isNullOrBlank()) {
+                            Text("${task.dueDate.takeLast(5)} ${task.dueTime ?: "全天"}", fontSize = 12.sp, color = accent)
+                        }
+                        if (steps.isNotEmpty()) {
+                            Text("第 ${steps.count { it.isCompleted }} 步，共 ${steps.size} 步", fontSize = 12.sp, color = AppColors.TextSecondary)
+                        }
+                        if (task.note.isNotBlank()) {
+                            Icon(Icons.Outlined.StickyNote2, contentDescription = "备注", tint = AppColors.TextMuted, modifier = Modifier.size(13.dp))
+                        }
+                    }
                 }
             }
             IconButton(onClick = onToggleImportant, modifier = Modifier.size(40.dp)) {
                 Icon(
                     imageVector = if (task.isImportant) Icons.Default.Star else Icons.Outlined.StarOutline,
                     contentDescription = "重要",
-                    tint = if (task.isImportant) Color(0xFFF59E0B) else Color(0xFF6B7280),
+                    tint = if (task.isImportant) accent else AppColors.TextSecondary,
                     modifier = Modifier.size(21.dp)
                 )
             }

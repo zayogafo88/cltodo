@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
@@ -33,9 +35,6 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,7 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,108 +89,104 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(AppColors.Background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Minimal Microsoft To Do Top Header
         if (searchOpen) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(AppColors.Surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = AppColors.TextSecondary, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.size(14.dp))
+                BasicTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜索任务、备注...", fontSize = 15.sp, color = Color(0xFF94A3B8)) },
+                    textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 16.sp),
+                    cursorBrush = SolidColor(AppColors.AccentBlue),
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF3B5BDB),
-                        unfocusedBorderColor = Color(0xFFE2E8F0),
-                        focusedContainerColor = Color(0xFFF8FAFC),
-                        unfocusedContainerColor = Color(0xFFF8FAFC)
-                    ),
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            if (searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = false
-                        }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color(0xFF64748B))
-                        }
+                    decorationBox = { inner ->
+                        if (searchQuery.isEmpty()) Text("搜索任务、备注...", color = AppColors.TextMuted, fontSize = 16.sp)
+                        inner()
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = {
+                        if (searchQuery.isNotEmpty()) searchQuery = "" else searchOpen = false
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = AppColors.TextSecondary)
+                }
             }
         } else {
+            // Exact Microsoft To Do dark top header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF3B5BDB))
+                        .background(AppColors.AccentBlue.copy(alpha = 0.25f))
                         .clickable { onRefresh() },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = username.take(1).uppercase().ifBlank { "U" },
-                        color = Color.White,
+                        color = AppColors.AccentBlue,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 16.sp
                     )
                 }
                 Spacer(Modifier.size(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = username.ifBlank { "CloudToDo" },
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 16.sp,
-                        color = Color(0xFF111827)
+                        color = AppColors.TextPrimary
                     )
                     Text(
-                        text = if (isSyncing) "正在后台同步..." else serverUrl.removePrefix("https://").removePrefix("http://"),
+                        text = if (isSyncing) "同步中..." else serverUrl.removePrefix("https://").removePrefix("http://"),
                         fontSize = 12.sp,
-                        color = Color(0xFF10B981)
+                        color = AppColors.TextMuted
                     )
                 }
                 IconButton(onClick = { searchOpen = true }) {
-                    Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = Color(0xFF2563EB))
+                    Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = AppColors.TextSecondary, modifier = Modifier.size(24.dp))
                 }
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = Color(0xFF4B5563))
+                    Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = AppColors.TextSecondary, modifier = Modifier.size(22.dp))
                 }
             }
         }
 
-        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
-
-        // Search results mode
         if (searchOpen && searchQuery.isNotBlank()) {
             val q = searchQuery.trim().lowercase()
             val matched = tasks.filter { it.title.lowercase().contains(q) || it.note.lowercase().contains(q) }
             LazyColumn(modifier = Modifier.weight(1f)) {
                 if (matched.isEmpty()) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 60.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("没有找到匹配的任务", color = Color(0xFF94A3B8), fontSize = 14.sp)
+                        Box(modifier = Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
+                            Text("没有找到匹配的任务", color = AppColors.TextMuted, fontSize = 14.sp)
                         }
                     }
                 } else {
                     items(matched, key = { it.id }) { task ->
+                        val steps = task.parseSteps()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(AppColors.Surface)
                                 .clickable { onOpenTask(task) }
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -198,56 +195,55 @@ fun HomeScreen(
                                 Text(
                                     text = task.title,
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (task.isCompleted) Color(0xFF9CA3AF) else Color(0xFF111827)
+                                    color = if (task.isCompleted) AppColors.TextMuted else AppColors.TextPrimary
                                 )
-                                if (!task.dueDate.isNullOrBlank()) {
-                                    Text(
-                                        text = "${task.dueDate} ${task.dueTime ?: "全天"}",
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF6B7280)
-                                    )
+                                val meta = buildList {
+                                    lists.find { it.id == task.listId }?.let { add(it.name) }
+                                    if (steps.isNotEmpty()) add("${steps.count { it.isCompleted }}/${steps.size} 步")
+                                    if (!task.dueDate.isNullOrBlank()) add("${task.dueDate} ${task.dueTime ?: "全天"}")
+                                }
+                                if (meta.isNotEmpty()) {
+                                    Text(meta.joinToString(" · "), fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
                                 }
                             }
                         }
-                        HorizontalDivider(color = Color(0xFFF8FAFC), thickness = 1.dp)
+                        HorizontalDivider(color = AppColors.Divider, thickness = 0.8.dp)
                     }
                 }
             }
         } else {
-            // Pure flat Fluent rows matching Microsoft To Do Android
             LazyColumn(modifier = Modifier.weight(1f)) {
                 item {
-                    FlatDirectoryRow(
+                    DarkDirectoryRow(
                         icon = Icons.Outlined.WbSunny,
-                        iconTint = Color(0xFF4B5563),
+                        iconTint = Color(0xFFD1D5DB),
                         title = "我的一天",
                         count = myDayCount,
                         onClick = { onOpenDestination(SelectedDestination.Smart("myday", "我的一天", "theme-aurora")) }
                     )
                 }
                 item {
-                    FlatDirectoryRow(
+                    DarkDirectoryRow(
                         icon = Icons.Outlined.StarOutline,
-                        iconTint = Color(0xFFE11D48),
+                        iconTint = AppColors.AccentRose,
                         title = "重要",
                         count = importantCount,
                         onClick = { onOpenDestination(SelectedDestination.Smart("important", "重要", "theme-rose")) }
                     )
                 }
                 item {
-                    FlatDirectoryRow(
+                    DarkDirectoryRow(
                         icon = Icons.Outlined.CalendarMonth,
-                        iconTint = Color(0xFF0D9488),
+                        iconTint = AppColors.AccentTeal,
                         title = "计划内",
                         count = plannedCount,
-                        onClick = { onOpenDestination(SelectedDestination.Smart("planned", "计划内", "theme-forest")) }
+                        onClick = { onOpenDestination(SelectedDestination.Smart("planned", "计划内", "theme-teal")) }
                     )
                 }
                 item {
-                    FlatDirectoryRow(
+                    DarkDirectoryRow(
                         icon = Icons.Outlined.Schedule,
-                        iconTint = Color(0xFF2563EB),
+                        iconTint = AppColors.AccentBlue,
                         title = "日历时间轴",
                         count = 0,
                         onClick = { onOpenDestination(SelectedDestination.Timeline) }
@@ -256,9 +252,9 @@ fun HomeScreen(
                 defaultList?.let { def ->
                     val defCount = tasks.count { !it.isCompleted && it.listId == def.id }
                     item {
-                        FlatDirectoryRow(
+                        DarkDirectoryRow(
                             icon = Icons.Outlined.Home,
-                            iconTint = Color(0xFF3B5BDB),
+                            iconTint = AppColors.AccentGreen,
                             title = def.name,
                             count = defCount,
                             onClick = { onOpenDestination(SelectedDestination.CustomList(def)) }
@@ -268,14 +264,15 @@ fun HomeScreen(
 
                 item {
                     HorizontalDivider(
-                        color = Color(0xFFEEEEEE),
+                        color = AppColors.Divider,
                         thickness = 1.dp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
 
                 items(customLists, key = { it.id }) { list ->
                     val count = tasks.count { !it.isCompleted && it.listId == list.id }
+                    val accent = CloudThemes.byKey(list.themeGradient).primaryColor
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -283,32 +280,34 @@ fun HomeScreen(
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(list.icon, fontSize = 19.sp)
-                        Spacer(Modifier.size(16.dp))
+                        if (list.icon.isBlank() || list.icon == "📋") {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.List,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        } else {
+                            Text(list.icon, fontSize = 18.sp)
+                        }
+                        Spacer(Modifier.size(18.dp))
                         Text(
                             text = list.name,
                             fontSize = 16.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = Color(0xFF1F2937),
+                            color = AppColors.TextPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         if (list.shareEnabled || list.memberCount > 1) {
                             Icon(
                                 Icons.Outlined.Group,
                                 contentDescription = "共享",
-                                tint = Color(0xFF9CA3AF),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .padding(end = 4.dp)
+                                tint = AppColors.TextMuted,
+                                modifier = Modifier.size(17.dp)
                             )
-                            Spacer(Modifier.size(8.dp))
+                            Spacer(Modifier.size(10.dp))
                         }
                         if (count > 0) {
-                            Text(
-                                text = "$count",
-                                fontSize = 14.sp,
-                                color = Color(0xFF6B7280)
-                            )
+                            Text(text = "$count", fontSize = 14.sp, color = AppColors.TextSecondary)
                         }
                     }
                 }
@@ -317,37 +316,32 @@ fun HomeScreen(
             }
         }
 
-        // Ultra-clean Microsoft To Do Bottom Bar
-        Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
-            Column {
-                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 1.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onCreateList() }
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.size(10.dp))
-                        Text("新建清单", color = Color(0xFF2563EB), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onJoinSharedList) {
-                            Icon(Icons.Outlined.Group, contentDescription = "输入共享码加入", tint = Color(0xFF2563EB))
-                        }
-                        IconButton(onClick = onScanToJoin) {
-                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码加入共享清单", tint = Color(0xFF2563EB))
-                        }
-                    }
+        // Exact Microsoft To Do bottom bar: "+ 新建列表" left, Join/QR right
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.Background)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onCreateList() }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, tint = AppColors.TextSecondary, modifier = Modifier.size(23.dp))
+                Spacer(Modifier.size(14.dp))
+                Text("新建列表", color = AppColors.TextSecondary, fontSize = 15.sp)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onJoinSharedList) {
+                    Icon(Icons.Outlined.Group, contentDescription = "输入共享码加入", tint = AppColors.TextSecondary, modifier = Modifier.size(22.dp))
+                }
+                IconButton(onClick = onScanToJoin) {
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码加入共享清单", tint = AppColors.TextSecondary, modifier = Modifier.size(21.dp))
                 }
             }
         }
@@ -355,7 +349,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun FlatDirectoryRow(
+private fun DarkDirectoryRow(
     icon: ImageVector,
     iconTint: Color,
     title: String,
@@ -371,19 +365,9 @@ private fun FlatDirectoryRow(
     ) {
         Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(23.dp))
         Spacer(Modifier.size(18.dp))
-        Text(
-            text = title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Normal,
-            color = Color(0xFF1F2937),
-            modifier = Modifier.weight(1f)
-        )
+        Text(text = title, fontSize = 16.sp, color = AppColors.TextPrimary, modifier = Modifier.weight(1f))
         if (count > 0) {
-            Text(
-                text = "$count",
-                fontSize = 14.sp,
-                color = Color(0xFF6B7280)
-            )
+            Text(text = "$count", fontSize = 14.sp, color = AppColors.TextSecondary)
         }
     }
 }

@@ -14,17 +14,25 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,9 +41,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,9 +54,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudtodo.data.CloudToDoApi
@@ -56,8 +69,10 @@ import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.TaskEntity
 import com.cloudtodo.data.TaskStepDto
 import com.cloudtodo.notification.AlarmScheduler
+import com.cloudtodo.ui.AppColors
 import com.cloudtodo.ui.AuthScreen
 import com.cloudtodo.ui.CalendarTimelineScreen
+import com.cloudtodo.ui.CloudThemes
 import com.cloudtodo.ui.HomeScreen
 import com.cloudtodo.ui.ListDetailScreen
 import com.cloudtodo.ui.SelectedDestination
@@ -80,7 +95,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AlarmScheduler.ensureChannel(this)
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = AppColors.AccentBlue,
+                    onPrimary = Color.Black,
+                    secondary = AppColors.AccentTeal,
+                    background = AppColors.Background,
+                    surface = AppColors.Dialog,
+                    surfaceVariant = AppColors.SurfaceElevated,
+                    onBackground = AppColors.TextPrimary,
+                    onSurface = AppColors.TextPrimary,
+                    onSurfaceVariant = AppColors.TextSecondary,
+                    outline = AppColors.Divider
+                )
+            ) {
                 CloudToDoRoot()
             }
         }
@@ -476,7 +504,7 @@ private fun CloudToDoRoot() {
                             }
                         }
                     },
-                    onAddTask = { newTitle, dueDate, dueTime ->
+                    onAddTask = { newTitle, dueDate, dueTime, recurrence ->
                         scope.launch {
                             val defaultId = lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "default"
                             val targetListId = latestList?.id ?: defaultId
@@ -488,6 +516,7 @@ private fun CloudToDoRoot() {
                                 myDayDate = if (dest is SelectedDestination.Smart && dest.key == "myday") today else null,
                                 dueDate = dueDate ?: if (dest is SelectedDestination.Smart && dest.key == "planned") today else null,
                                 dueTime = dueTime,
+                                recurrenceRule = recurrence,
                                 creatorUsername = username,
                                 syncStatus = "PENDING_PUSH"
                             )
@@ -540,29 +569,44 @@ private fun CloudToDoRoot() {
         )
     }
 
-    // Timeline Quick Create Dialog (with list selector!)
+    // Timeline Quick Create Dialog (with list selector)
     pendingTimedCreate?.let { (date, time) ->
         var title by remember { mutableStateOf("") }
         var pickedListId by remember { mutableStateOf(lists.find { it.isDefault }?.id ?: lists.firstOrNull()?.id ?: "") }
         AlertDialog(
             onDismissRequest = { pendingTimedCreate = null },
-            title = { Text("新建日程 · $time") },
+            containerColor = AppColors.Dialog,
+            title = { Text("新建日程 · $time", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("任务标题") }, singleLine = true)
-                    Text("归属清单", fontSize = 12.sp, color = Color(0xFF64748B))
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("任务标题", color = AppColors.TextSecondary) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AppColors.AccentBlue,
+                            unfocusedBorderColor = AppColors.Divider,
+                            focusedTextColor = AppColors.TextPrimary,
+                            unfocusedTextColor = AppColors.TextPrimary
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("归属清单", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         lists.forEach { l ->
                             val active = pickedListId == l.id
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (active) Color(0xFF2563EB) else Color(0xFFF1F5F9),
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (active) AppColors.AccentBlue else AppColors.SurfaceElevated,
                                 onClick = { pickedListId = l.id }
                             ) {
                                 Text(
                                     "${l.icon} ${l.name}",
-                                    color = if (active) Color.White else Color(0xFF334155),
+                                    color = if (active) Color.Black else AppColors.TextPrimary,
                                     fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
@@ -571,7 +615,7 @@ private fun CloudToDoRoot() {
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     val trimmed = title.trim()
                     if (trimmed.isNotEmpty() && pickedListId.isNotBlank()) {
                         val item = TaskEntity(
@@ -590,34 +634,49 @@ private fun CloudToDoRoot() {
                         }
                         pendingTimedCreate = null
                     }
-                }) { Text("创建") }
+                }) { Text("创建", color = AppColors.AccentBlue, fontWeight = FontWeight.SemiBold) }
             },
-            dismissButton = { TextButton(onClick = { pendingTimedCreate = null }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = { pendingTimedCreate = null }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
         )
     }
 
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
-            title = { Text("设置") },
+            containerColor = AppColors.Dialog,
+            title = { Text("设置", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = serverInput,
                         onValueChange = { serverInput = it },
-                        label = { Text("Worker 服务器地址") },
+                        label = { Text("Worker 服务器地址", color = AppColors.TextSecondary) },
                         singleLine = true,
                         trailingIcon = {
                             IconButton(onClick = ::launchServerQr) {
-                                Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码")
+                                Icon(Icons.Outlined.QrCodeScanner, contentDescription = "扫码", tint = AppColors.AccentBlue)
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AppColors.AccentBlue,
+                            unfocusedBorderColor = AppColors.Divider,
+                            focusedTextColor = AppColors.TextPrimary,
+                            unfocusedTextColor = AppColors.TextPrimary
+                        ),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { AlarmScheduler.sendTestNotification(context) }, modifier = Modifier.weight(1f)) {
-                            Text("测试提醒")
+                        OutlinedButton(
+                            onClick = { AlarmScheduler.sendTestNotification(context) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("测试提醒", color = AppColors.TextPrimary)
                         }
                         OutlinedButton(
                             onClick = {
@@ -626,8 +685,9 @@ private fun CloudToDoRoot() {
                                     toast(if (ok) "服务器连接正常" else "无法连接服务器")
                                 }
                             },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("测速") }
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text("测速", color = AppColors.TextPrimary) }
                     }
                     TextButton(onClick = {
                         scope.launch {
@@ -639,93 +699,270 @@ private fun CloudToDoRoot() {
                             selectedTaskId = null
                         }
                     }) {
-                        Text("退出登录", color = Color(0xFFDC2626))
+                        Text("退出登录", color = AppColors.Danger)
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     scope.launch {
                         prefs.saveServerUrl(serverInput)
                         showSettings = false
                         toast("已保存服务器地址")
                     }
-                }) { Text("保存") }
+                }) { Text("保存", color = AppColors.AccentBlue, fontWeight = FontWeight.SemiBold) }
             },
-            dismissButton = { TextButton(onClick = { showSettings = false }) { Text("关闭") } }
+            dismissButton = {
+                TextButton(onClick = { showSettings = false }) {
+                    Text("关闭", color = AppColors.TextSecondary)
+                }
+            }
         )
     }
 
     if (showNewListDialog) {
         var name by remember { mutableStateOf("") }
         var icon by remember { mutableStateOf("📋") }
+        var selectedTheme by remember { mutableStateOf(CloudThemes.presets.first().key) }
+        var showEmojiPicker by remember { mutableStateOf(false) }
+        val activeAccent = CloudThemes.byKey(selectedTheme).primaryColor
         AlertDialog(
             onDismissRequest = { showNewListDialog = false },
-            title = { Text("新建自定义清单") },
+            containerColor = AppColors.Dialog,
+            title = { Text("新建列表", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LIST_ICONS.forEach { ic ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (icon == ic) Color(0xFFE0E7FF) else Color(0xFFF1F5F9),
-                                modifier = Modifier.clickable { icon = ic }
-                            ) { Text(ic, fontSize = 18.sp, modifier = Modifier.padding(8.dp)) }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showEmojiPicker = !showEmojiPicker },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (showEmojiPicker || icon != "📋") {
+                                Text(icon, fontSize = 20.sp)
+                            } else {
+                                Icon(
+                                    Icons.Outlined.SentimentSatisfied,
+                                    contentDescription = "选择图标",
+                                    tint = AppColors.TextSecondary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                color = AppColors.TextPrimary,
+                                fontSize = 16.sp
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(activeAccent),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { innerTextField ->
+                                Column {
+                                    Box(modifier = Modifier.padding(vertical = 8.dp)) {
+                                        if (name.isEmpty()) {
+                                            Text("输入列表标题", color = AppColors.TextMuted, fontSize = 16.sp)
+                                        }
+                                        innerTextField()
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.5.dp)
+                                            .background(activeAccent)
+                                    )
+                                }
+                            }
+                        )
+                    }
+
+                    if (showEmojiPicker) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            LIST_ICONS.forEach { ic ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (icon == ic) AppColors.SurfaceElevated else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        icon = ic
+                                        showEmojiPicker = false
+                                    }
+                                ) {
+                                    Text(ic, fontSize = 18.sp, modifier = Modifier.padding(6.dp))
+                                }
+                            }
                         }
                     }
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("清单名称") }, singleLine = true)
+
+                    // 7 muted circular theme color dots with white center dot on selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CloudThemes.presets.forEach { preset ->
+                            val isSelected = selectedTheme == preset.key
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.primaryColor)
+                                    .clickable { selectedTheme = preset.key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val trimmed = name.trim()
-                    if (trimmed.isNotEmpty()) {
-                        scope.launch {
-                            runCatching { CloudToDoApi.createList(savedServerUrl, activeToken, trimmed, icon) }
-                            syncFromCloud(activeToken, savedServerUrl)
-                            showNewListDialog = false
+                TextButton(
+                    enabled = name.trim().isNotEmpty(),
+                    onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isNotEmpty()) {
+                            scope.launch {
+                                runCatching {
+                                    CloudToDoApi.createList(
+                                        savedServerUrl,
+                                        activeToken,
+                                        trimmed,
+                                        icon,
+                                        selectedTheme
+                                    )
+                                }
+                                syncFromCloud(activeToken, savedServerUrl)
+                                showNewListDialog = false
+                            }
                         }
                     }
-                }) { Text("创建") }
+                ) {
+                    Text(
+                        "创建列表",
+                        color = if (name.trim().isNotEmpty()) activeAccent else AppColors.TextMuted,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             },
-            dismissButton = { TextButton(onClick = { showNewListDialog = false }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = { showNewListDialog = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
         )
     }
 
     editListTarget?.let { target ->
         var name by remember(target.id) { mutableStateOf(target.name) }
         var icon by remember(target.id) { mutableStateOf(target.icon) }
+        var selectedTheme by remember(target.id) { mutableStateOf(target.themeGradient) }
+        val activeAccent = CloudThemes.byKey(selectedTheme).primaryColor
         AlertDialog(
             onDismissRequest = { editListTarget = null },
-            title = { Text("编辑清单") },
+            containerColor = AppColors.Dialog,
+            title = { Text("编辑列表", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LIST_ICONS.forEach { ic ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (icon == ic) Color(0xFFE0E7FF) else Color(0xFFF1F5F9),
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (icon == ic) AppColors.SurfaceElevated else Color.Transparent,
                                 modifier = Modifier.clickable { icon = ic }
                             ) { Text(ic, fontSize = 18.sp, modifier = Modifier.padding(8.dp)) }
                         }
                     }
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("清单名称") }, singleLine = true)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("列表名称", color = AppColors.TextSecondary) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = activeAccent,
+                            unfocusedBorderColor = AppColors.Divider,
+                            focusedTextColor = AppColors.TextPrimary,
+                            unfocusedTextColor = AppColors.TextPrimary
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CloudThemes.presets.forEach { preset ->
+                            val isSelected = selectedTheme == preset.key
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.primaryColor)
+                                    .clickable { selectedTheme = preset.key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     val trimmed = name.trim()
                     if (trimmed.isNotEmpty()) {
                         scope.launch {
-                            db.listDao().upsert(target.copy(name = trimmed, icon = icon))
-                            runCatching { CloudToDoApi.updateList(savedServerUrl, activeToken, target.id, name = trimmed, icon = icon) }
+                            db.listDao().upsert(target.copy(name = trimmed, icon = icon, themeGradient = selectedTheme))
+                            runCatching {
+                                CloudToDoApi.updateList(
+                                    savedServerUrl,
+                                    activeToken,
+                                    target.id,
+                                    name = trimmed,
+                                    icon = icon,
+                                    theme = selectedTheme
+                                )
+                            }
                             editListTarget = null
                             toast("已更新清单")
                         }
                     }
-                }) { Text("保存") }
+                }) { Text("保存", color = activeAccent, fontWeight = FontWeight.SemiBold) }
             },
-            dismissButton = { TextButton(onClick = { editListTarget = null }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = { editListTarget = null }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
         )
     }
 
@@ -733,25 +970,38 @@ private fun CloudToDoRoot() {
         var code by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showJoinDialog = false },
-            title = { Text("输入 6 位共享邀请码") },
+            containerColor = AppColors.Dialog,
+            title = { Text("加入共享列表", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it.uppercase().take(6) },
-                        label = { Text("例如 K7M9P2") },
+                        label = { Text("6 位共享邀请码（例如 K7M9P2）", color = AppColors.TextSecondary) },
                         singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AppColors.AccentBlue,
+                            unfocusedBorderColor = AppColors.Divider,
+                            focusedTextColor = AppColors.TextPrimary,
+                            unfocusedTextColor = AppColors.TextPrimary
+                        ),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedButton(onClick = { showJoinDialog = false; launchJoinQr() }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
-                        Text("  扫码加入共享清单")
+                    OutlinedButton(
+                        onClick = { showJoinDialog = false; launchJoinQr() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = AppColors.AccentBlue)
+                        Text("  扫码加入共享清单", color = AppColors.TextPrimary)
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.AccentBlue, contentColor = Color.Black),
+                    shape = RoundedCornerShape(8.dp),
                     onClick = {
                         scope.launch {
                             runCatching { CloudToDoApi.joinSharedList(savedServerUrl, activeToken, code) }
@@ -763,9 +1013,13 @@ private fun CloudToDoRoot() {
                                 .onFailure { toast(it.message ?: "共享码无效") }
                         }
                     }
-                ) { Text("加入") }
+                ) { Text("加入", fontWeight = FontWeight.SemiBold) }
             },
-            dismissButton = { TextButton(onClick = { showJoinDialog = false }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = { showJoinDialog = false }) {
+                    Text("取消", color = AppColors.TextSecondary)
+                }
+            }
         )
     }
 }
