@@ -30,9 +30,13 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,7 +53,9 @@ import com.cloudtodo.data.LocalDatabase
 import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.ui.AppColors
 import com.cloudtodo.ui.CloudThemes
-import com.cloudtodo.ui.CloudToDoTheme
+import com.cloudtodo.ui.DarkCloudPalette
+import com.cloudtodo.ui.LightCloudPalette
+import com.cloudtodo.ui.LocalCloudColors
 import kotlinx.coroutines.launch
 
 /**
@@ -77,13 +83,30 @@ class WidgetListPickerActivity : ComponentActivity() {
                 "light" -> false
                 else -> systemDark
             }
+            val palette = if (useDark) DarkCloudPalette else LightCloudPalette
 
-            CloudToDoTheme(darkTheme = useDark) {
-                WidgetListPickerSheet(
-                    appWidgetId = appWidgetId,
-                    initialScope = currentScopeHint,
-                    onDismiss = { finishWithoutAnim() }
-                )
+            CompositionLocalProvider(LocalCloudColors provides palette) {
+                MaterialTheme(
+                    colorScheme = if (useDark) {
+                        darkColorScheme(
+                            primary = palette.accentBlue,
+                            surface = palette.surface,
+                            background = palette.background
+                        )
+                    } else {
+                        lightColorScheme(
+                            primary = palette.accentBlue,
+                            surface = palette.surface,
+                            background = palette.background
+                        )
+                    }
+                ) {
+                    WidgetListPickerSheet(
+                        appWidgetId = appWidgetId,
+                        initialScope = currentScopeHint,
+                        onDismiss = { finishWithoutAnim() }
+                    )
+                }
             }
         }
     }
