@@ -347,7 +347,7 @@ export default function App() {
               {gearOpen && (
                 <>
                   <div onClick={() => setGearOpen(false)} className="fixed inset-0 z-40" />
-                  <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-2.5 z-50 space-y-1.5">
+                  <div className="fixed left-3 top-16 w-[min(260px,calc(100vw-24px))] max-h-[calc(100vh-80px)] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-2xl p-2.5 z-50 space-y-1.5">
                     <div className="px-2 py-1.5 rounded-xl bg-slate-50 space-y-1.5">
                       <div className="text-xs font-semibold text-slate-500">字体大小</div>
                       <div className="grid grid-cols-4 gap-1">

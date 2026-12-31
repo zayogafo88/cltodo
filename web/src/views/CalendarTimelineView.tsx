@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { apiFetch } from '../api/client.ts';
-import { localTodayString, type TaskItem, type TodoList } from '../types.ts';
+import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
 
 type Props = {
   lists: TodoList[];
@@ -63,6 +63,10 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
   const [formTime, setFormTime] = useState('09:00');
   const [formDuration, setFormDuration] = useState(60);
   const [formMyDay, setFormMyDay] = useState(true);
+  const [formNote, setFormNote] = useState('');
+  const [formRecurrence, setFormRecurrence] = useState<RecurrenceRule>('none');
+  const [formSteps, setFormSteps] = useState<TaskStep[]>([]);
+  const [newStepText, setNewStepText] = useState('');
 
   const monthKey = `${viewYear}-${pad2(viewMonth + 1)}`;
 
@@ -117,6 +121,10 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setFormTime(timeStr);
     setFormDuration(60);
     setFormMyDay(selectedDate === todayStr);
+    setFormNote('');
+    setFormRecurrence('none');
+    setFormSteps([]);
+    setNewStepText('');
     setModalOpen(true);
   }
 
@@ -128,7 +136,50 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
     setFormTime(task.due_time || '09:00');
     setFormDuration(task.duration_minutes || 60);
     setFormMyDay(task.my_day_date === todayStr);
+    setFormNote(task.note || '');
+    setFormRecurrence(task.recurrence_rule || 'none');
+    setFormSteps(task.steps || []);
+    setNewStepText('');
     setModalOpen(true);
+  }
+
+  async function handleAddStep() {
+    const t = newStepText.trim();
+    if (!t) return;
+    if (editingTask) {
+      const res = await apiFetch<{ step: TaskStep }>(`/api/v1/tasks/${editingTask.id}/steps`, {
+        method: 'POST',
+        body: JSON.stringify({ title: t }),
+      });
+      setFormSteps((prev) => [...prev, res.step]);
+      loadDayTasks().catch(() => {});
+    } else {
+      setFormSteps((prev) => [
+        ...prev,
+        { id: `temp-${Date.now()}-${Math.random()}`, task_id: '', title: t, is_completed: 0, sort_order: prev.length },
+      ]);
+    }
+    setNewStepText('');
+  }
+
+  async function handleToggleStep(step: TaskStep) {
+    const nextCompleted = step.is_completed ? 0 : 1;
+    setFormSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, is_completed: nextCompleted } : s)));
+    if (editingTask && !step.id.startsWith('temp-')) {
+      await apiFetch(`/api/v1/tasks/steps/${step.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_completed: Boolean(nextCompleted) }),
+      });
+      loadDayTasks().catch(() => {});
+    }
+  }
+
+  async function handleDeleteStep(step: TaskStep) {
+    setFormSteps((prev) => prev.filter((s) => s.id !== step.id));
+    if (editingTask && !step.id.startsWith('temp-')) {
+      await apiFetch(`/api/v1/tasks/steps/${step.id}`, { method: 'DELETE' });
+      loadDayTasks().catch(() => {});
+    }
   }
 
   async function submitModal(e: React.FormEvent) {
@@ -142,26 +193,38 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
         method: 'PATCH',
         body: JSON.stringify({
           title,
+          note: formNote,
           list_id: formListId,
           due_date: formDate,
           due_time: formTime,
           duration_minutes: formDuration,
           my_day_date: myDayVal,
+          recurrence_rule: formRecurrence,
         }),
       });
       onToast(`已更新「${title}」`);
     } else {
-      await apiFetch('/api/v1/tasks', {
+      const res = await apiFetch<{ task: TaskItem }>('/api/v1/tasks', {
         method: 'POST',
         body: JSON.stringify({
           title,
+          note: formNote,
           list_id: formListId,
           due_date: formDate,
           due_time: formTime,
           duration_minutes: formDuration,
           my_day_date: myDayVal,
+          recurrence_rule: formRecurrence,
         }),
       });
+      if (formSteps.length > 0 && res.task?.id) {
+        for (const s of formSteps) {
+          await apiFetch(`/api/v1/tasks/${res.task.id}/steps`, {
+            method: 'POST',
+            body: JSON.stringify({ title: s.title }),
+          });
+        }
+      }
       setLastUsedListId(formListId);
       onToast(`已在 ${formTime} 创建任务「${title}」`);
     }
@@ -539,8 +602,12 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                     </div>
                     <span className="text-xs font-mono font-semibold shrink-0">{displayTime}</span>
                   </div>
-                  <div className="text-[11px] opacity-70 mt-0.5 pl-6 truncate">
-                    {task.list_name || '任务'} · 点击编辑 / 按住拖动
+                  <div className="text-[11px] opacity-75 mt-0.5 pl-6 truncate flex items-center gap-2">
+                    <span>{task.list_name || '任务'}</span>
+                    {task.steps && task.steps.length > 0 && (
+                      <span>☑️ {task.steps.filter((s) => s.is_completed).length}/{task.steps.length}</span>
+                    )}
+                    {task.note && <span>📝 备注</span>}
                   </div>
                 </div>
               );
@@ -552,7 +619,7 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
       {/* Create / Edit Timeline Task Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={submitModal} className="w-full max-w-[420px] bg-white rounded-3xl p-5 shadow-2xl space-y-4">
+          <form onSubmit={submitModal} className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">{editingTask ? '编辑时间轴任务' : '在时间轴新建任务'}</h3>
               <button type="button" onClick={() => setModalOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
@@ -574,20 +641,36 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                 />
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-500">归属清单</label>
-                <select
-                  value={formListId}
-                  onChange={(e) => setFormListId(e.target.value)}
-                  className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
-                >
-                  {lists.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.icon} {l.name}
-                      {l.share_enabled ? ' (共享)' : ''}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">归属清单</label>
+                  <select
+                    value={formListId}
+                    onChange={(e) => setFormListId(e.target.value)}
+                    className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+                  >
+                    {lists.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.icon} {l.name}
+                        {l.share_enabled ? ' (共享)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">重复规则</label>
+                  <select
+                    value={formRecurrence}
+                    onChange={(e) => setFormRecurrence(e.target.value as RecurrenceRule)}
+                    className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+                  >
+                    {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
+                      <option key={key} value={key}>
+                        {RECURRENCE_LABELS[key]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -632,6 +715,67 @@ export function CalendarTimelineView({ lists, defaultListId, onChanged, onToast 
                   <option value={90}>90 分钟</option>
                   <option value={120}>120 分钟</option>
                 </select>
+              </div>
+
+              {/* Subtasks / Steps */}
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                <div className="text-xs font-semibold text-slate-600">
+                  子任务步骤 {formSteps.length > 0 && `(${formSteps.filter((s) => s.is_completed).length}/${formSteps.length})`}
+                </div>
+                {formSteps.map((s) => (
+                  <div key={s.id} className="flex items-center gap-2 text-xs group">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(s.is_completed)}
+                      onChange={() => handleToggleStep(s)}
+                      className="accent-indigo-600 w-3.5 h-3.5"
+                    />
+                    <span className={`flex-1 ${s.is_completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                      {s.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteStep(s)}
+                      className="text-slate-400 hover:text-rose-500 p-0.5"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <input
+                    type="text"
+                    placeholder="+ 添加子任务步骤..."
+                    value={newStepText}
+                    onChange={(e) => setNewStepText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddStep();
+                      }
+                    }}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddStep}
+                    className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Note */}
+              <div>
+                <label className="text-xs font-semibold text-slate-500">备注</label>
+                <textarea
+                  rows={3}
+                  value={formNote}
+                  onChange={(e) => setFormNote(e.target.value)}
+                  placeholder="添加任务详细备注..."
+                  className="mt-1 w-full px-3 py-2 rounded-xl bg-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                />
               </div>
             </div>
 
