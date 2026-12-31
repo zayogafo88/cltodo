@@ -57,6 +57,7 @@ import com.cloudtodo.data.CloudToDoApi
 import com.cloudtodo.data.LocalDatabase
 import com.cloudtodo.data.ServerPrefs
 import com.cloudtodo.data.SyncManager
+import com.cloudtodo.data.TaskEntity
 import com.cloudtodo.notification.AlarmScheduler
 import com.cloudtodo.ui.CloudThemes
 import com.cloudtodo.util.SoundEffects
