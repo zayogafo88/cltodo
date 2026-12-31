@@ -79,7 +79,9 @@ class MyDayWidget : GlanceAppWidget() {
                     for (gid in ids) {
                         runCatching {
                             updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
-                                prefs[REFRESH_NONCE_KEY] = nonce
+                                prefs.toMutablePreferences().apply {
+                                    this[REFRESH_NONCE_KEY] = nonce
+                                }
                             }
                             widget.update(context, gid)
                         }
