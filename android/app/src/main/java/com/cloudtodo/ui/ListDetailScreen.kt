@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -187,6 +188,8 @@ fun ListDetailScreen(
     var dtPickerTab by remember { mutableStateOf<Int?>(null) }
     var showCustomRepeat by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    var keepPinnedToTop by remember { mutableStateOf(false) }
 
     BackHandler(enabled = addBarOpen) {
         keyboardController?.hide()
@@ -254,6 +257,7 @@ fun ListDetailScreen(
     fun submitNewTask() {
         val trimmed = newTitle.trim()
         if (trimmed.isEmpty()) return
+        if (addTaskAtTop) keepPinnedToTop = true
         onAddTask(trimmed, newDueDate, newDueTime, newRecurrence)
         newTitle = ""
         newDueDate = null
@@ -425,14 +429,24 @@ fun ListDetailScreen(
 
             Spacer(Modifier.height(10.dp))
 
+            val topPendingId = pending.firstOrNull()?.id
+            LaunchedEffect(topPendingId, pending.size, done.size) {
+                if (keepPinnedToTop) {
+                    keepPinnedToTop = false
+                    listState.scrollToItem(0)
+                }
+            }
+
             // Compact task rows (swipe-to-delete on both pending & completed; no stuck pull-to-refresh spinner)
+            // Distinct p_/d_ keys prevent LazyColumn from chasing a completed task's key down into the Completed section!
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                items(pending, key = { it.id }) { task ->
+                items(pending, key = { "p_${it.id}" }) { task ->
                     SwipeableTaskItem(
                         task = task,
                         accent = accent,
@@ -440,15 +454,18 @@ fun ListDetailScreen(
                         confirmBeforeDelete = confirmBeforeDelete,
                         onToggleComplete = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (listState.firstVisibleItemIndex <= 1) keepPinnedToTop = true
                             onToggleComplete(task)
                         },
                         onToggleImportant = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (listState.firstVisibleItemIndex <= 1) keepPinnedToTop = true
                             onToggleImportant(task)
                         },
                         onClick = { onOpenTaskDetail(task) },
                         onSwipeComplete = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (listState.firstVisibleItemIndex <= 1) keepPinnedToTop = true
                             onToggleComplete(task)
                         },
                         onSwipeDelete = {
@@ -463,7 +480,7 @@ fun ListDetailScreen(
                 }
 
                 if (done.isNotEmpty()) {
-                    item {
+                    item(key = "done_header") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -494,7 +511,7 @@ fun ListDetailScreen(
                         }
                     }
                     if (showCompleted) {
-                        items(done, key = { it.id }) { task ->
+                        items(done, key = { "d_${it.id}" }) { task ->
                             SwipeableTaskItem(
                                 task = task,
                                 accent = accent,

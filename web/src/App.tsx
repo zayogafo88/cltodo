@@ -1250,7 +1250,7 @@ export default function App() {
               </div>
 
               {/* Dedicated Scrollable Task Area with visible scrollbar */}
-              <div className="flex-1 min-h-0 overflow-y-auto task-scroll px-3 sm:px-6 pb-24 lg:pb-3 space-y-3">
+              <div className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] task-scroll px-3 sm:px-6 pb-24 lg:pb-3 space-y-3">
                 {/* Pending Tasks */}
                 <div className="space-y-2">
                   {pendingTasks.length === 0 && (
