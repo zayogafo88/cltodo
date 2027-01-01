@@ -542,7 +542,7 @@ private fun CloudToDoRoot(
     fun launchServerQr() {
         qrMode = "server"
         qrLauncher.launch(ScanOptions().apply {
-            setCaptureActivity(PortraitCaptureActivity::class.java)
+            setCaptureActivity(com.cloudtodo.ui.PortraitCaptureActivity::class.java)
             setPrompt("扫描网页端齿轮菜单中的「手机 App 扫码连接」二维码")
             setBeepEnabled(true)
             setOrientationLocked(true)
@@ -552,7 +552,7 @@ private fun CloudToDoRoot(
     fun launchJoinQr() {
         qrMode = "join"
         qrLauncher.launch(ScanOptions().apply {
-            setCaptureActivity(PortraitCaptureActivity::class.java)
+            setCaptureActivity(com.cloudtodo.ui.PortraitCaptureActivity::class.java)
             setPrompt("扫描好友「共享清单」二维码直接加入")
             setBeepEnabled(true)
             setOrientationLocked(true)
@@ -1660,7 +1660,7 @@ private fun CloudToDoRoot(
     }
 
     if (showServerQrDialog) {
-        ServerQrDialog(
+        com.cloudtodo.ui.ServerQrDialog(
             serverUrl = savedServerUrl,
             onDismiss = { showServerQrDialog = false },
             onScanJoinQr = ::launchJoinQr,
