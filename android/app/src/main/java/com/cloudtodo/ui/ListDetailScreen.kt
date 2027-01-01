@@ -139,6 +139,7 @@ fun ListDetailScreen(
     addTaskAtTop: Boolean = true,
     moveStarredToTop: Boolean = true,
     confirmBeforeDelete: Boolean = true,
+    startOfWeek: String = "system",
     onChangeSort: (sortBy: String, ascending: Boolean) -> Unit = { _, _ -> },
     onPinShortcut: () -> Unit = {},
     onSendCopy: () -> Unit = {},
@@ -183,6 +184,8 @@ fun ListDetailScreen(
     var showDueMenu by remember { mutableStateOf(false) }
     var showRemindMenu by remember { mutableStateOf(false) }
     var showRepeatMenu by remember { mutableStateOf(false) }
+    var dtPickerTab by remember { mutableStateOf<Int?>(null) }
+    var showCustomRepeat by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     BackHandler(enabled = addBarOpen) {
@@ -624,11 +627,9 @@ fun ListDetailScreen(
                                 DropdownMenuItem(text = { Text("今天 ($todayDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = today.toString(); showDueMenu = false })
                                 DropdownMenuItem(text = { Text("明天 ($tmrDow)", color = AppColors.TextPrimary) }, onClick = { newDueDate = tomorrow.toString(); showDueMenu = false })
                                 DropdownMenuItem(text = { Text("下周 (星期一)", color = AppColors.TextPrimary) }, onClick = { newDueDate = nextMonday.toString(); showDueMenu = false })
-                                DropdownMenuItem(text = { Text("选择日期", color = AppColors.TextPrimary) }, onClick = {
+                                DropdownMenuItem(text = { Text("选择日期与时间", color = AppColors.TextPrimary) }, onClick = {
                                     showDueMenu = false
-                                    DatePickerDialog(context, { _, y, mZero, d ->
-                                        newDueDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                    }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                    dtPickerTab = 0
                                 })
                                 if (newDueDate != null) {
                                     DropdownMenuItem(
@@ -684,13 +685,7 @@ fun ListDetailScreen(
                                 )
                                 DropdownMenuItem(text = { Text("选择日期和时间", color = AppColors.AccentBlue) }, onClick = {
                                     showRemindMenu = false
-                                    DatePickerDialog(context, { _, y, mZero, d ->
-                                        val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                        TimePickerDialog(context, { _, h, min ->
-                                            newDueDate = pickedDate
-                                            newDueTime = String.format(Locale.US, "%02d:%02d", h, min)
-                                        }, nowTime.hour, (nowTime.minute + 5) % 60, true).show()
-                                    }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                    dtPickerTab = 0
                                 })
                                 if (newDueTime != null) {
                                     DropdownMenuItem(
@@ -710,7 +705,7 @@ fun ListDetailScreen(
                                 Icon(Icons.Outlined.Repeat, null, tint = if (newRecurrence != "none") accent else AppColors.TextSecondary, modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.size(6.dp))
                                 Text(
-                                    text = if (newRecurrence != "none") (CloudThemes.recurrenceLabels[newRecurrence] ?: "重复") else "重复",
+                                    text = com.cloudtodo.util.RecurrenceHelper.formatCompact(newRecurrence, startOfWeek),
                                     fontSize = 13.sp,
                                     color = if (newRecurrence != "none") accent else AppColors.TextSecondary
                                 )
@@ -726,11 +721,50 @@ fun ListDetailScreen(
                                         onClick = { newRecurrence = key; showRepeatMenu = false }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("自定义...", color = accent, fontWeight = FontWeight.Medium) },
+                                    onClick = { showRepeatMenu = false; showCustomRepeat = true }
+                                )
                             }
                         }
                     }
                 }
             }
+        }
+
+        dtPickerTab?.let { tab ->
+            val baseDate = runCatching { LocalDate.parse(newDueDate) }.getOrNull() ?: today
+            val baseTime = runCatching {
+                if (!newDueTime.isNullOrBlank()) java.time.LocalTime.parse(newDueTime) else null
+            }.getOrNull()
+            DateTimePickerDialog(
+                initialDate = baseDate,
+                initialTime = baseTime,
+                initialTab = tab,
+                startOfWeek = startOfWeek,
+                accent = accent,
+                onDismiss = { dtPickerTab = null },
+                onConfirm = { pickedDate, pickedTime ->
+                    newDueDate = pickedDate.toString()
+                    newDueTime = pickedTime?.let { String.format(Locale.US, "%02d:%02d", it.hour, it.minute) }
+                    dtPickerTab = null
+                }
+            )
+        }
+
+        if (showCustomRepeat) {
+            val baseDate = runCatching { LocalDate.parse(newDueDate) }.getOrNull() ?: today
+            CustomRecurrenceDialog(
+                initialRule = newRecurrence,
+                baseDate = baseDate,
+                startOfWeek = startOfWeek,
+                accent = accent,
+                onDismiss = { showCustomRepeat = false },
+                onConfirm = { rule ->
+                    newRecurrence = rule
+                    showCustomRepeat = false
+                }
+            )
         }
 
         // Single clean circular accent FAB (hidden when add bar is open)

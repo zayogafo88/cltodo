@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, apiFetch, getCachedUser, getToken, setCachedUser } from '../api/client.ts';
 import type { ListGroup, RecurrenceRule, TaskItem, TaskStep, TodoList, User } from '../types.ts';
 import { localTodayString } from '../types.ts';
-import { computeNextDueDate, generateUuid } from '../utils/recurrence.ts';
+import { computeNextDueDate, generateUuid, shouldSpawnNextRecurrence } from '../utils/recurrence.ts';
 
 const STORE_KEY = 'ctd_local_store_v1';
 
@@ -817,38 +817,40 @@ export function useLocalStore(options: {
         const nextStepsOutbox: Record<string, OutboxStep> = { ...prev.outbox.steps };
         let nextTasks = prev.tasks.map((t) => (t.id === taskId ? updated : t));
 
-        // Local recurrence spawn so repeating tasks work 100% offline with zero duplicate server spawns
+        // Local recurrence spawn: only the latest date occurrence may spawn the next task
         if (completed && !target.is_completed && target.recurrence_rule !== 'none') {
           const nextDueDate = computeNextDueDate(target.due_date, target.recurrence_rule);
-          const nextId = generateUuid();
-          const copiedSteps: TaskStep[] = target.steps.map((s, idx) => ({
-            id: generateUuid(),
-            task_id: nextId,
-            title: s.title,
-            is_completed: 0,
-            sort_order: s.sort_order ?? idx,
-            updated_at: ts,
-          }));
-          spawnedTask = {
-            ...target,
-            id: nextId,
-            is_completed: 0,
-            completed_at: null,
-            my_day_date: nextDueDate === localTodayString() ? nextDueDate : null,
-            effective_my_day_date: nextDueDate === localTodayString() ? nextDueDate : null,
-            due_date: nextDueDate,
-            created_at: ts,
-            updated_at: ts,
-            steps: copiedSteps,
-          };
-          nextTasks = [spawnedTask, ...nextTasks];
-          nextTasksOutbox[nextId] = {
-            rev: nextRev(),
-            data: spawnedTask,
-            deleted_at: null,
-          };
-          for (const st of copiedSteps) {
-            nextStepsOutbox[st.id] = { rev: nextRev(), data: st, deleted_at: null };
+          if (nextDueDate && shouldSpawnNextRecurrence(target, prev.tasks, nextDueDate)) {
+            const nextId = generateUuid();
+            const copiedSteps: TaskStep[] = target.steps.map((s, idx) => ({
+              id: generateUuid(),
+              task_id: nextId,
+              title: s.title,
+              is_completed: 0,
+              sort_order: s.sort_order ?? idx,
+              updated_at: ts,
+            }));
+            spawnedTask = {
+              ...target,
+              id: nextId,
+              is_completed: 0,
+              completed_at: null,
+              my_day_date: nextDueDate === localTodayString() ? nextDueDate : null,
+              effective_my_day_date: nextDueDate === localTodayString() ? nextDueDate : null,
+              due_date: nextDueDate,
+              created_at: ts,
+              updated_at: ts,
+              steps: copiedSteps,
+            };
+            nextTasks = [spawnedTask, ...nextTasks];
+            nextTasksOutbox[nextId] = {
+              rev: nextRev(),
+              data: spawnedTask,
+              deleted_at: null,
+            };
+            for (const st of copiedSteps) {
+              nextStepsOutbox[st.id] = { rev: nextRev(), data: st, deleted_at: null };
+            }
           }
         }
 

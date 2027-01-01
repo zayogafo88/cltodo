@@ -78,6 +78,7 @@ fun TaskDetailScreen(
     parentTitle: String,
     allLists: List<ListEntity>,
     confirmBeforeDelete: Boolean = true,
+    startOfWeek: String = "system",
     onBack: () -> Unit,
     onUpdate: (TaskEntity) -> Unit,
     onToggleComplete: (TaskEntity) -> Unit,
@@ -98,8 +99,10 @@ fun TaskDetailScreen(
     var newStepText by remember { mutableStateOf("") }
     var isStepFocused by remember { mutableStateOf(false) }
     var showRecurrenceDialog by remember { mutableStateOf(false) }
+    var showCustomRecurrenceDialog by remember { mutableStateOf(false) }
     var showListDialog by remember { mutableStateOf(false) }
     var showRemindDialog by remember { mutableStateOf(false) }
+    var dtPickerTab by remember { mutableStateOf<Int?>(null) }
     var showConfirmDelete by remember { mutableStateOf(false) }
 
     val currentListName = allLists.find { it.id == task.listId }?.let { "${it.name}" } ?: "任务"
@@ -307,20 +310,18 @@ fun TaskDetailScreen(
                         labelColor = if (!task.dueDate.isNullOrBlank()) AppColors.AccentBlue else AppColors.TextSecondary,
                         trailingClear = !task.dueDate.isNullOrBlank(),
                         onClear = { onUpdate(task.copy(dueDate = null, dueTime = null)) },
-                        onClick = {
-                            val parsed = runCatching { LocalDate.parse(task.dueDate) }.getOrNull() ?: LocalDate.now()
-                            DatePickerDialog(context, { _, y, mZero, d ->
-                                val dateStr = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                onUpdate(task.copy(dueDate = dateStr))
-                            }, parsed.year, parsed.monthValue - 1, parsed.dayOfMonth).show()
-                        }
+                        onClick = { dtPickerTab = 0 }
                     )
                     HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(start = 54.dp))
 
+                    val recSubtitle = remember(task.recurrenceRule, startOfWeek) {
+                        com.cloudtodo.util.RecurrenceHelper.formatSubtitle(task.recurrenceRule, startOfWeek)
+                    }
                     DarkSettingRow(
                         icon = Icons.Outlined.Repeat,
                         iconTint = if (task.recurrenceRule != "none") AppColors.AccentTeal else AppColors.TextSecondary,
-                        label = if (task.recurrenceRule != "none") "重复 · ${CloudThemes.recurrenceLabels[task.recurrenceRule]}" else "重复",
+                        label = if (task.recurrenceRule != "none") com.cloudtodo.util.RecurrenceHelper.formatTitle(task.recurrenceRule) else "重复",
+                        subtitle = recSubtitle,
                         labelColor = if (task.recurrenceRule != "none") AppColors.AccentTeal else AppColors.TextSecondary,
                         trailingClear = task.recurrenceRule != "none",
                         onClear = { onUpdate(task.copy(recurrenceRule = "none")) },
@@ -446,6 +447,25 @@ fun TaskDetailScreen(
                             if (task.recurrenceRule == key) Icon(Icons.Default.Check, null, tint = AppColors.AccentBlue)
                         }
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showRecurrenceDialog = false
+                                showCustomRecurrenceDialog = true
+                            }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isCustom = task.recurrenceRule.startsWith("custom:")
+                        Text(
+                            if (isCustom) "自定义 (${com.cloudtodo.util.RecurrenceHelper.formatCompact(task.recurrenceRule, startOfWeek)})" else "自定义",
+                            fontSize = 15.sp,
+                            color = if (isCustom) AppColors.AccentBlue else AppColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isCustom) Icon(Icons.Default.Check, null, tint = AppColors.AccentBlue)
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showRecurrenceDialog = false }) { Text("关闭", color = AppColors.AccentBlue) } }
@@ -534,16 +554,7 @@ fun TaskDetailScreen(
                             .fillMaxWidth()
                             .clickable {
                                 showRemindDialog = false
-                                val baseDate = runCatching { LocalDate.parse(task.dueDate) }.getOrNull() ?: todayDate
-                                val initH = task.dueTime?.substringBefore(":")?.toIntOrNull() ?: now.hour
-                                val initM = task.dueTime?.substringAfter(":")?.toIntOrNull() ?: ((now.minute + 5) % 60)
-                                DatePickerDialog(context, { _, y, mZero, d ->
-                                    val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                    TimePickerDialog(context, { _, h, m ->
-                                        val timeStr = String.format(Locale.US, "%02d:%02d", h, m)
-                                        onUpdate(task.copy(dueDate = pickedDate, dueTime = timeStr))
-                                    }, initH, initM, true).show()
-                                }, baseDate.year, baseDate.monthValue - 1, baseDate.dayOfMonth).show()
+                                dtPickerTab = 0
                             }
                             .padding(vertical = 12.dp, horizontal = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -555,6 +566,41 @@ fun TaskDetailScreen(
             confirmButton = { TextButton(onClick = { showRemindDialog = false }) { Text("取消", color = AppColors.TextSecondary) } }
         )
     }
+
+    dtPickerTab?.let { tab ->
+        val baseDate = runCatching { LocalDate.parse(task.dueDate) }.getOrNull() ?: todayDate
+        val baseTime = runCatching {
+            if (!task.dueTime.isNullOrBlank()) LocalTime.parse(task.dueTime) else null
+        }.getOrNull()
+        DateTimePickerDialog(
+            initialDate = baseDate,
+            initialTime = baseTime,
+            initialTab = tab,
+            startOfWeek = startOfWeek,
+            accent = AppColors.AccentBlue,
+            onDismiss = { dtPickerTab = null },
+            onConfirm = { pickedDate, pickedTime ->
+                val timeStr = pickedTime?.let { String.format(Locale.US, "%02d:%02d", it.hour, it.minute) }
+                onUpdate(task.copy(dueDate = pickedDate.toString(), dueTime = timeStr))
+                dtPickerTab = null
+            }
+        )
+    }
+
+    if (showCustomRecurrenceDialog) {
+        val baseDate = runCatching { LocalDate.parse(task.dueDate) }.getOrNull() ?: todayDate
+        CustomRecurrenceDialog(
+            initialRule = task.recurrenceRule,
+            baseDate = baseDate,
+            startOfWeek = startOfWeek,
+            accent = AppColors.AccentTeal,
+            onDismiss = { showCustomRecurrenceDialog = false },
+            onConfirm = { rule ->
+                onUpdate(task.copy(recurrenceRule = rule))
+                showCustomRecurrenceDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -562,6 +608,7 @@ private fun DarkSettingRow(
     icon: ImageVector,
     iconTint: Color,
     label: String,
+    subtitle: String? = null,
     labelColor: Color,
     trailingClear: Boolean,
     onClear: () -> Unit,
@@ -576,7 +623,12 @@ private fun DarkSettingRow(
     ) {
         Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(21.dp))
         Spacer(Modifier.size(16.dp))
-        Text(label, fontSize = 15.sp, color = labelColor, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, fontSize = 15.sp, color = labelColor)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
         if (trailingClear) {
             IconButton(onClick = onClear, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Outlined.Close, contentDescription = "清除", tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))

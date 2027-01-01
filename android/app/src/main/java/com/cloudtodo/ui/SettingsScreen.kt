@@ -277,11 +277,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("一周的开始", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
-                            val weekLabel = when (generalPrefs.startOfWeek) {
-                                "monday" -> "星期一"
-                                "sunday" -> "星期日"
-                                else -> "系统默认"
-                            }
+                            val weekLabel = com.cloudtodo.util.RecurrenceHelper.startOfWeekLabel(generalPrefs.startOfWeek)
                             Text(weekLabel, fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
                         }
                         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
@@ -559,7 +555,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "CloudToDo Android · v3.1.2",
+                text = "CloudToDo Android · v3.1.3",
                 fontSize = 12.sp,
                 color = AppColors.TextMuted,
                 modifier = Modifier
@@ -571,11 +567,7 @@ fun SettingsScreen(
     }
 
     if (showStartOfWeekDialog) {
-        val options = listOf(
-            "system" to "系统默认",
-            "monday" to "星期一",
-            "sunday" to "星期日"
-        )
+        val options = com.cloudtodo.util.RecurrenceHelper.startOfWeekOptions
         AlertDialog(
             onDismissRequest = { showStartOfWeekDialog = false },
             containerColor = AppColors.Dialog,

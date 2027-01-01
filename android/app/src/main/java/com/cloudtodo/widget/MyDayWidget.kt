@@ -549,45 +549,48 @@ class CompleteTaskWidgetAction : ActionCallback {
             JSONObject().put("base_updated_at", task.updatedAt)
         )
 
-        // Local recurrence spawn so repeating tasks complete cleanly offline from widgets too
+        // Local recurrence spawn: only the latest date occurrence may spawn the next task
         if (nextCompleted && !task.isCompleted && task.recurrenceRule != "none") {
             val nextDueDate = com.cloudtodo.util.RecurrenceHelper.computeNextDueDate(task.dueDate, task.recurrenceRule)
-            val nextId = java.util.UUID.randomUUID().toString()
-            val today = java.time.LocalDate.now().toString()
-            val origSteps = task.parseSteps()
-            val copiedSteps = origSteps.map {
-                com.cloudtodo.data.TaskStepDto(
-                    id = java.util.UUID.randomUUID().toString(),
-                    title = it.title,
-                    isCompleted = false
+            val currentTasks = db.taskDao().getAllNow()
+            if (com.cloudtodo.util.RecurrenceHelper.shouldSpawnNextRecurrence(task, currentTasks, nextDueDate)) {
+                val nextId = java.util.UUID.randomUUID().toString()
+                val today = java.time.LocalDate.now().toString()
+                val origSteps = task.parseSteps()
+                val copiedSteps = origSteps.map {
+                    com.cloudtodo.data.TaskStepDto(
+                        id = java.util.UUID.randomUUID().toString(),
+                        title = it.title,
+                        isCompleted = false
+                    )
+                }
+                val spawned = task.copy(
+                    id = nextId,
+                    isCompleted = false,
+                    myDayDate = if (nextDueDate == today) today else null,
+                    dueDate = nextDueDate,
+                    stepsJson = TaskEntity.encodeSteps(copiedSteps),
+                    updatedAt = ts,
+                    syncStatus = "PENDING_PUSH"
                 )
-            }
-            val spawned = task.copy(
-                id = nextId,
-                isCompleted = false,
-                myDayDate = if (nextDueDate == today) today else null,
-                dueDate = nextDueDate,
-                stepsJson = TaskEntity.encodeSteps(copiedSteps),
-                updatedAt = ts,
-                syncStatus = "PENDING_PUSH"
-            )
-            db.taskDao().upsert(spawned)
-            AlarmScheduler.computeLocalTriggerMillis(spawned.dueDate, spawned.dueTime)?.let { trigger ->
-                AlarmScheduler.scheduleTaskReminder(context, spawned.id, spawned.title, trigger)
-            }
-            SyncManager.enqueueOp(db, "UPSERT_TASK", nextId)
-            copiedSteps.forEachIndexed { idx, st ->
-                SyncManager.enqueueOp(
-                    db,
-                    "UPSERT_STEP",
-                    st.id,
-                    JSONObject()
-                        .put("task_id", nextId)
-                        .put("title", st.title)
-                        .put("is_completed", 0)
-                        .put("sort_order", idx.toLong())
-                        .put("updated_at", ts)
-                )
+                db.taskDao().upsert(spawned)
+                AlarmScheduler.computeLocalTriggerMillis(spawned.dueDate, spawned.dueTime)?.let { trigger ->
+                    AlarmScheduler.scheduleTaskReminder(context, spawned.id, spawned.title, trigger)
+                }
+                SyncManager.enqueueOp(db, "UPSERT_TASK", nextId)
+                copiedSteps.forEachIndexed { idx, st ->
+                    SyncManager.enqueueOp(
+                        db,
+                        "UPSERT_STEP",
+                        st.id,
+                        JSONObject()
+                            .put("task_id", nextId)
+                            .put("title", st.title)
+                            .put("is_completed", 0)
+                            .put("sort_order", idx.toLong())
+                            .put("updated_at", ts)
+                    )
+                }
             }
         }
 

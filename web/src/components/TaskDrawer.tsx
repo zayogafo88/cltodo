@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Calendar, Plus, Repeat, Star, Sun, Trash2, X } from 'lucide-react';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TodoList } from '../types.ts';
+import { usePrefs } from '../utils/prefs.ts';
+import { formatRecurrenceParts } from '../utils/recurrence.ts';
+import { DateTimePickerModal } from './DateTimePickerModal.tsx';
+import { CustomRecurrenceModal } from './CustomRecurrenceModal.tsx';
 
 type Props = {
   task: TaskItem;
@@ -25,11 +29,14 @@ export function TaskDrawer({
   onToggleStep,
   onDeleteStep,
 }: Props) {
+  const prefs = usePrefs();
   const [titleText, setTitleText] = useState(task.title);
   const [noteText, setNoteText] = useState(task.note || '');
   const [dueDate, setDueDate] = useState(task.due_date || '');
   const [dueTime, setDueTime] = useState(task.due_time || '');
   const [stepText, setStepText] = useState('');
+  const [dtPickerTab, setDtPickerTab] = useState<'date' | 'time' | null>(null);
+  const [customRepeatOpen, setCustomRepeatOpen] = useState(false);
   const stepInputRef = useRef<HTMLInputElement | null>(null);
   const today = localTodayString();
   const isMyDay = task.my_day_date === today;
@@ -199,37 +206,94 @@ export function TaskDrawer({
             ))}
           </select>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              onBlur={commitPendingEdits}
-              className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-            />
-            <input
-              type="time"
-              value={dueTime}
-              onChange={(e) => setDueTime(e.target.value)}
-              onBlur={commitPendingEdits}
-              className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-            />
-          </div>
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs text-slate-500 flex items-center gap-1.5">
-              <Repeat className="w-3.5 h-3.5" /> 重复规则
-            </span>
-            <select
-              value={task.recurrence_rule}
-              onChange={(e) => onUpdate(task.id, { recurrence_rule: e.target.value as RecurrenceRule })}
-              className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium"
+            <button
+              type="button"
+              onClick={() => setDtPickerTab('date')}
+              className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-mono text-left flex items-center justify-between"
             >
-              {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
-                <option key={key} value={key}>
-                  {RECURRENCE_LABELS[key]}
-                </option>
-              ))}
-            </select>
+              <span className={dueDate ? 'text-slate-800' : 'text-slate-400'}>{dueDate || '选择日期'}</span>
+              {dueDate && (
+                <span
+                  role="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDueDate('');
+                    setDueTime('');
+                    onUpdate(task.id, { due_date: null, due_time: null });
+                  }}
+                  className="text-slate-400 hover:text-rose-500 ml-1"
+                >
+                  ×
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDtPickerTab('time')}
+              className="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-mono text-left flex items-center justify-between"
+            >
+              <span className={dueTime ? 'text-slate-800' : 'text-slate-400'}>{dueTime || '选择时间'}</span>
+              {dueTime && (
+                <span
+                  role="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDueTime('');
+                    onUpdate(task.id, { due_time: null });
+                  }}
+                  className="text-slate-400 hover:text-rose-500 ml-1"
+                >
+                  ×
+                </span>
+              )}
+            </button>
           </div>
+          {(() => {
+            const parts = formatRecurrenceParts(task.recurrence_rule, prefs.startOfWeek);
+            const isCustom = task.recurrence_rule.startsWith('custom:');
+            return (
+              <div className="pt-1 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500 flex items-center gap-1.5 shrink-0">
+                    <Repeat className="w-3.5 h-3.5" /> 重复规则
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={isCustom ? '__custom__' : task.recurrence_rule}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__custom__') {
+                          setCustomRepeatOpen(true);
+                        } else {
+                          onUpdate(task.id, { recurrence_rule: val as RecurrenceRule });
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium"
+                    >
+                      {(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'] as const).map((key) => (
+                        <option key={key} value={key}>
+                          {RECURRENCE_LABELS[key]}
+                        </option>
+                      ))}
+                      <option value="__custom__">{isCustom ? `${parts.title} (自定义)` : '自定义...'}</option>
+                    </select>
+                    {isCustom && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomRepeatOpen(true)}
+                        className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-600 text-[11px] font-semibold hover:bg-indigo-100"
+                      >
+                        编辑
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {parts.subtitle && (
+                  <div className="text-[11px] text-emerald-600 pl-5">{parts.subtitle}</div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-1.5">
@@ -251,6 +315,33 @@ export function TaskDrawer({
           <Trash2 className="w-3.5 h-3.5" /> 删除
         </button>
       </div>
+
+      {dtPickerTab && (
+        <DateTimePickerModal
+          initialDate={dueDate || today}
+          initialTime={dueTime || null}
+          initialTab={dtPickerTab}
+          onClose={() => setDtPickerTab(null)}
+          onSave={(date, time) => {
+            setDueDate(date);
+            setDueTime(time || '');
+            onUpdate(task.id, { due_date: date, due_time: time });
+            setDtPickerTab(null);
+          }}
+        />
+      )}
+
+      {customRepeatOpen && (
+        <CustomRecurrenceModal
+          initialRule={task.recurrence_rule}
+          baseDate={dueDate || today}
+          onClose={() => setCustomRepeatOpen(false)}
+          onConfirm={(rule) => {
+            onUpdate(task.id, { recurrence_rule: rule });
+            setCustomRepeatOpen(false);
+          }}
+        />
+      )}
     </aside>
   );
 }

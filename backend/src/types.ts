@@ -23,4 +23,12 @@ export type AppEnv = {
   Variables: AppVariables;
 };
 
-export type RecurrenceRule = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+export type RecurrenceRule =
+  | 'none'
+  | 'daily'
+  | 'weekdays'
+  | 'weekly'
+  | 'monthly'
+  | 'yearly'
+  | `custom:${string}`;
+

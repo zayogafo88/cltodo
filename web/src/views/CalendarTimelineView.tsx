@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Star, X } from 'lucide-react';
 import { RECURRENCE_LABELS, localTodayString, type RecurrenceRule, type TaskItem, type TaskStep, type TodoList } from '../types.ts';
 import { playTaskCompleteSound } from '../utils/sound.ts';
-import { usePrefs, weekStartDay } from '../utils/prefs.ts';
+import { orderedWeekdayHeaders, usePrefs, weekStartDay } from '../utils/prefs.ts';
+import { formatRecurrenceCompact } from '../utils/recurrence.ts';
+import { DateTimePickerModal } from '../components/DateTimePickerModal.tsx';
+import { CustomRecurrenceModal } from '../components/CustomRecurrenceModal.tsx';
 import type { CreateTaskInput } from '../store/localStore.ts';
 
 type Props = {
@@ -150,6 +153,8 @@ export function CalendarTimelineView({
   const [formImportant, setFormImportant] = useState(false);
   const [formNote, setFormNote] = useState('');
   const [formRecurrence, setFormRecurrence] = useState<RecurrenceRule>('none');
+  const [dtPickerTab, setDtPickerTab] = useState<'date' | 'time' | null>(null);
+  const [customRepeatOpen, setCustomRepeatOpen] = useState(false);
   const [draftSteps, setDraftSteps] = useState<TaskStep[]>([]);
   const [newStepText, setNewStepText] = useState('');
   const formSteps = editingTask ? editingTask.steps : draftSteps;
@@ -680,7 +685,7 @@ export function CalendarTimelineView({
           </div>
 
           <div className="grid grid-cols-7 text-center text-xs font-semibold text-slate-400">
-            {(weekStartDay(prefs.startOfWeek) === 1 ? ['一','二','三','四','五','六','日'] : ['日','一','二','三','四','五','六']).map((w) => <div key={w}>{w}</div>)}
+            {orderedWeekdayHeaders(prefs.startOfWeek).map((w) => <div key={w}>{w}</div>)}
           </div>
 
           <div className="grid grid-cols-7 gap-1.5">
@@ -1013,16 +1018,14 @@ export function CalendarTimelineView({
                 ))}
               </select>
 
-              {/* 日期 */}
-              <input
-                type="date"
-                value={formDate}
-                onChange={(e) => {
-                  setFormDate(e.target.value);
-                  if (e.target.value) setSelectedDate(e.target.value);
-                }}
-                className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-mono shrink-0 focus:outline-none"
-              />
+              {/* 日期与时间（直达切换） */}
+              <button
+                type="button"
+                onClick={() => setDtPickerTab('date')}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-mono shrink-0 hover:bg-slate-200"
+              >
+                {formDate}
+              </button>
 
               {/* 时间 / 全天 */}
               <button
@@ -1035,25 +1038,33 @@ export function CalendarTimelineView({
                 全天
               </button>
               {!formAllDay && (
-                <input
-                  type="time"
-                  value={formTime}
-                  onChange={(e) => setFormTime(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-slate-100 text-indigo-700 text-xs font-mono font-semibold shrink-0 focus:outline-none"
-                />
+                <button
+                  type="button"
+                  onClick={() => setDtPickerTab('time')}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-indigo-700 text-xs font-mono font-semibold shrink-0 hover:bg-slate-200"
+                >
+                  {formTime}
+                </button>
               )}
 
               {/* 重复 */}
               <select
-                value={formRecurrence}
-                onChange={(e) => setFormRecurrence(e.target.value as RecurrenceRule)}
+                value={formRecurrence.startsWith('custom:') ? '__custom__' : formRecurrence}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__custom__') setCustomRepeatOpen(true);
+                  else setFormRecurrence(val as RecurrenceRule);
+                }}
                 className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium shrink-0 focus:outline-none"
               >
-                {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
+                {(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'] as const).map((key) => (
                   <option key={key} value={key}>
                     {key === 'none' ? '重复' : RECURRENCE_LABELS[key]}
                   </option>
                 ))}
+                <option value="__custom__">
+                  {formRecurrence.startsWith('custom:') ? formatRecurrenceCompact(formRecurrence, prefs.startOfWeek) : '自定义...'}
+                </option>
               </select>
 
               {/* 更多设置（可补填子任务和备注） */}
@@ -1127,29 +1138,48 @@ export function CalendarTimelineView({
                 </div>
                 <div className="min-w-0">
                   <label className="text-xs font-semibold text-slate-500">重复规则</label>
-                  <select
-                    value={formRecurrence}
-                    onChange={(e) => setFormRecurrence(e.target.value as RecurrenceRule)}
-                    className="mt-1 w-full min-w-0 px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
-                  >
-                    {(Object.keys(RECURRENCE_LABELS) as RecurrenceRule[]).map((key) => (
-                      <option key={key} value={key}>
-                        {RECURRENCE_LABELS[key]}
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <select
+                      value={formRecurrence.startsWith('custom:') ? '__custom__' : formRecurrence}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__custom__') setCustomRepeatOpen(true);
+                        else setFormRecurrence(val as RecurrenceRule);
+                      }}
+                      className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+                    >
+                      {(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'] as const).map((key) => (
+                        <option key={key} value={key}>
+                          {RECURRENCE_LABELS[key]}
+                        </option>
+                      ))}
+                      <option value="__custom__">
+                        {formRecurrence.startsWith('custom:') ? formatRecurrenceCompact(formRecurrence, prefs.startOfWeek) : '自定义...'}
                       </option>
-                    ))}
-                  </select>
+                    </select>
+                    {formRecurrence.startsWith('custom:') && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomRepeatOpen(true)}
+                        className="px-2.5 py-2.5 rounded-xl bg-indigo-50 text-indigo-600 text-xs font-semibold shrink-0"
+                      >
+                        编辑
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="min-w-0">
                   <label className="text-xs font-semibold text-slate-500">日期</label>
-                  <input
-                    type="date"
-                    value={formDate}
-                    onChange={(e) => setFormDate(e.target.value)}
-                    className="mt-1 w-full min-w-0 px-3 py-2 rounded-xl bg-slate-100 text-xs font-mono"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setDtPickerTab('date')}
+                    className="mt-1 w-full min-w-0 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-mono text-left text-slate-800"
+                  >
+                    {formDate}
+                  </button>
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center justify-between">
@@ -1164,13 +1194,14 @@ export function CalendarTimelineView({
                       全天
                     </label>
                   </div>
-                  <input
-                    type="time"
+                  <button
+                    type="button"
                     disabled={formAllDay}
-                    value={formTime}
-                    onChange={(e) => setFormTime(e.target.value)}
-                    className="mt-1 w-full min-w-0 px-3 py-2 rounded-xl bg-slate-100 disabled:opacity-45 text-xs font-mono"
-                  />
+                    onClick={() => setDtPickerTab('time')}
+                    className="mt-1 w-full min-w-0 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-45 text-xs font-mono text-left text-slate-800"
+                  >
+                    {formAllDay ? '全天' : formTime}
+                  </button>
                 </div>
               </div>
 
@@ -1278,6 +1309,38 @@ export function CalendarTimelineView({
             </div>
           </form>
         </div>
+      )}
+
+      {dtPickerTab && (
+        <DateTimePickerModal
+          initialDate={formDate}
+          initialTime={formAllDay ? null : formTime}
+          initialTab={dtPickerTab}
+          onClose={() => setDtPickerTab(null)}
+          onSave={(date, time) => {
+            setFormDate(date);
+            setSelectedDate(date);
+            if (time) {
+              setFormAllDay(false);
+              setFormTime(time);
+            } else {
+              setFormAllDay(true);
+            }
+            setDtPickerTab(null);
+          }}
+        />
+      )}
+
+      {customRepeatOpen && (
+        <CustomRecurrenceModal
+          initialRule={formRecurrence}
+          baseDate={formDate}
+          onClose={() => setCustomRepeatOpen(false)}
+          onConfirm={(rule) => {
+            setFormRecurrence(rule);
+            setCustomRepeatOpen(false);
+          }}
+        />
       )}
     </div>
   );

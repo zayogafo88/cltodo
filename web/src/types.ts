@@ -1,4 +1,11 @@
-export type RecurrenceRule = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+export type RecurrenceRule =
+  | 'none'
+  | 'daily'
+  | 'weekdays'
+  | 'weekly'
+  | 'monthly'
+  | 'yearly'
+  | `custom:${string}`;
 
 export type SmartViewKey = 'myday' | 'important' | 'planned';
 
@@ -111,12 +118,13 @@ export const THEME_OPTIONS = [
   { key: 'theme-graphite', label: '石墨灰', color: '#334155' },
 ] as const;
 
-export const RECURRENCE_LABELS: Record<RecurrenceRule, string> = {
+export const RECURRENCE_LABELS: Record<string, string> = {
   none: '不重复',
-  daily: '每天',
+  daily: '每 1 天',
   weekdays: '工作日',
-  weekly: '每周',
-  monthly: '每月',
+  weekly: '每 1 周',
+  monthly: '每 1 个月',
+  yearly: '每 1 年',
 };
 
 export function localTodayString(): string {

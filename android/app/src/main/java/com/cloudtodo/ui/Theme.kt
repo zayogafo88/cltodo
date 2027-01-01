@@ -152,6 +152,7 @@ object CloudThemes {
         "daily" to "每 1 天",
         "weekdays" to "工作日",
         "weekly" to "每 1 周",
-        "monthly" to "每 1 个月"
+        "monthly" to "每 1 个月",
+        "yearly" to "每 1 年"
     )
 }

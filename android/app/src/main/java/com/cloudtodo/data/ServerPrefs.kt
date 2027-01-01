@@ -120,7 +120,8 @@ class ServerPrefs(private val context: Context) {
     }
 
     suspend fun saveStartOfWeek(mode: String) {
-        val safe = if (mode in setOf("system", "monday", "sunday")) mode else "system"
+        val allowed = setOf("system", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+        val safe = if (mode in allowed) mode else "system"
         context.dataStore.edit { it[keyStartOfWeek] = safe }
     }
 

@@ -684,39 +684,42 @@ private fun CloudToDoRoot(
                 task.id,
                 JSONObject().put("base_updated_at", task.updatedAt)
             )
-            // Local recurrence spawn so repeating tasks work 100% offline with zero duplicate server spawns
+            // Local recurrence spawn: only the latest date occurrence may spawn the next task
             if (next && !task.isCompleted && task.recurrenceRule != "none") {
                 val nextDueDate = RecurrenceHelper.computeNextDueDate(task.dueDate, task.recurrenceRule)
-                val nextId = UUID.randomUUID().toString()
-                val copiedSteps = task.parseSteps().map {
-                    TaskStepDto(id = UUID.randomUUID().toString(), title = it.title, isCompleted = false)
-                }
-                val spawned = task.copy(
-                    id = nextId,
-                    isCompleted = false,
-                    myDayDate = if (nextDueDate == today) today else null,
-                    dueDate = nextDueDate,
-                    stepsJson = TaskEntity.encodeSteps(copiedSteps),
-                    updatedAt = ts,
-                    syncStatus = "PENDING_PUSH"
-                )
-                db.taskDao().upsert(spawned)
-                scheduleLocalAlarm(spawned, notifyUser = false)
-                SyncManager.enqueueOp(db, "UPSERT_TASK", nextId)
-                copiedSteps.forEachIndexed { idx, st ->
-                    SyncManager.enqueueOp(
-                        db,
-                        "UPSERT_STEP",
-                        st.id,
-                        JSONObject()
-                            .put("task_id", nextId)
-                            .put("title", st.title)
-                            .put("is_completed", 0)
-                            .put("sort_order", idx.toLong())
-                            .put("updated_at", ts)
+                val currentTasks = db.taskDao().getAllNow()
+                if (RecurrenceHelper.shouldSpawnNextRecurrence(task, currentTasks, nextDueDate)) {
+                    val nextId = UUID.randomUUID().toString()
+                    val copiedSteps = task.parseSteps().map {
+                        TaskStepDto(id = UUID.randomUUID().toString(), title = it.title, isCompleted = false)
+                    }
+                    val spawned = task.copy(
+                        id = nextId,
+                        isCompleted = false,
+                        myDayDate = if (nextDueDate == today) today else null,
+                        dueDate = nextDueDate,
+                        stepsJson = TaskEntity.encodeSteps(copiedSteps),
+                        updatedAt = ts,
+                        syncStatus = "PENDING_PUSH"
                     )
+                    db.taskDao().upsert(spawned)
+                    scheduleLocalAlarm(spawned, notifyUser = false)
+                    SyncManager.enqueueOp(db, "UPSERT_TASK", nextId)
+                    copiedSteps.forEachIndexed { idx, st ->
+                        SyncManager.enqueueOp(
+                            db,
+                            "UPSERT_STEP",
+                            st.id,
+                            JSONObject()
+                                .put("task_id", nextId)
+                                .put("title", st.title)
+                                .put("is_completed", 0)
+                                .put("sort_order", idx.toLong())
+                                .put("updated_at", ts)
+                        )
+                    }
+                    toast("已完成重复任务，已自动生成下一期")
                 }
-                toast("已完成重复任务，已自动生成下一期")
             }
             MyDayWidget.refreshAll(context)
             SyncManager.scheduleDebouncedSync(context)
@@ -866,6 +869,7 @@ private fun CloudToDoRoot(
                         parentTitle = parentTitle,
                         allLists = lists,
                         confirmBeforeDelete = generalPrefs.confirmBeforeDelete,
+                        startOfWeek = generalPrefs.startOfWeek,
                         onBack = { selectedTaskId = null },
                         onUpdate = { updated -> handleUpdateTask(updated) },
                         onToggleComplete = ::handleToggleComplete,
@@ -1048,6 +1052,7 @@ private fun CloudToDoRoot(
                         addTaskAtTop = generalPrefs.addTaskAtTop,
                         moveStarredToTop = generalPrefs.moveStarredToTop,
                         confirmBeforeDelete = generalPrefs.confirmBeforeDelete,
+                        startOfWeek = generalPrefs.startOfWeek,
                         onChangeSort = { by, asc ->
                             scope.launch { prefs.saveListSort(listSortKey, by, asc) }
                         },

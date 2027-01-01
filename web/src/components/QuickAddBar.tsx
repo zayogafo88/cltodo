@@ -1,6 +1,10 @@
 import { useRef, useState, type RefObject } from 'react';
-import { ArrowUp, Bell, CalendarDays, Repeat, X } from 'lucide-react';
+import { ArrowUp, Bell, CalendarDays, Repeat, SlidersHorizontal, X } from 'lucide-react';
 import { RECURRENCE_LABELS, type RecurrenceRule } from '../types.ts';
+import { usePrefs } from '../utils/prefs.ts';
+import { formatRecurrenceCompact } from '../utils/recurrence.ts';
+import { DateTimePickerModal } from './DateTimePickerModal.tsx';
+import { CustomRecurrenceModal } from './CustomRecurrenceModal.tsx';
 
 export interface QuickRemind {
   date: string;
@@ -46,9 +50,11 @@ interface Props {
 }
 
 export function QuickAddBar(p: Props) {
+  const prefs = usePrefs();
   const [menu, setMenu] = useState<MenuKind>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number }>({ left: 8, bottom: 80 });
-  const [customDt, setCustomDt] = useState('');
+  const [dtPickerTab, setDtPickerTab] = useState<'date' | 'time' | null>(null);
+  const [customRepeatOpen, setCustomRepeatOpen] = useState(false);
   const hasText = p.value.trim().length > 0;
 
   function openMenu(kind: Exclude<MenuKind, null>, el: HTMLElement) {
@@ -159,7 +165,7 @@ export function QuickAddBar(p: Props) {
           className={chipCls(p.repeat !== 'none')}
         >
           <Repeat className="w-3.5 h-3.5" />
-          {p.repeat !== 'none' ? RECURRENCE_LABELS[p.repeat] : '重复'}
+          {p.repeat !== 'none' ? formatRecurrenceCompact(p.repeat, prefs.startOfWeek) : '重复'}
         </button>
       </div>
 
@@ -175,19 +181,15 @@ export function QuickAddBar(p: Props) {
                 <button className={mi} onClick={() => { p.setDue(todayStr); close(); }}>今天</button>
                 <button className={mi} onClick={() => { p.setDue(tomorrowStr); close(); }}>明天</button>
                 <button className={mi} onClick={() => { p.setDue(mondayStr); close(); }}>下周一</button>
-                <label className="block px-3 py-2 text-sm text-slate-700">
-                  选择日期
-                  <input
-                    type="date"
-                    className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        p.setDue(e.target.value);
-                        close();
-                      }
-                    }}
-                  />
-                </label>
+                <button
+                  className={mi}
+                  onClick={() => {
+                    setMenu(null);
+                    setDtPickerTab('date');
+                  }}
+                >
+                  选择日期与时间...
+                </button>
                 {p.due && (
                   <button className={`${mi} text-rose-500 flex items-center gap-1.5`} onClick={() => { p.setDue(null); close(); }}>
                     <X className="w-3.5 h-3.5" /> 清除
@@ -222,22 +224,15 @@ export function QuickAddBar(p: Props) {
                 <button className={mi} onClick={() => { p.setRemind({ date: mondayStr, time: '09:00', label: '下周一 09:00' }); close(); }}>
                   下周一 <span className="text-slate-400">09:00</span>
                 </button>
-                <label className="block px-3 py-2 text-sm text-slate-700">
-                  选择日期和时间
-                  <input
-                    type="datetime-local"
-                    value={customDt}
-                    className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-                    onChange={(e) => {
-                      setCustomDt(e.target.value);
-                      const [d, t] = e.target.value.split('T');
-                      if (d && t) {
-                        p.setRemind({ date: d, time: t.slice(0, 5), label: mdLabel(d, t.slice(0, 5)) });
-                        close();
-                      }
-                    }}
-                  />
-                </label>
+                <button
+                  className={mi}
+                  onClick={() => {
+                    setMenu(null);
+                    setDtPickerTab('time');
+                  }}
+                >
+                  选择日期和时间...
+                </button>
                 {p.remind && (
                   <button className={`${mi} text-rose-500 flex items-center gap-1.5`} onClick={() => { p.setRemind(null); close(); }}>
                     <X className="w-3.5 h-3.5" /> 清除
@@ -245,23 +240,73 @@ export function QuickAddBar(p: Props) {
                 )}
               </>
             )}
-            {menu === 'repeat' &&
-              (['daily', 'weekdays', 'weekly', 'monthly'] as const).map((r) => (
+            {menu === 'repeat' && (
+              <>
+                {(['daily', 'weekdays', 'weekly', 'monthly', 'yearly'] as const).map((r) => (
+                  <button
+                    key={r}
+                    className={`${mi} ${p.repeat === r ? 'font-semibold text-indigo-600' : ''}`}
+                    onClick={() => { p.setRepeat(r); close(); }}
+                  >
+                    {RECURRENCE_LABELS[r]}
+                  </button>
+                ))}
                 <button
-                  key={r}
-                  className={`${mi} ${p.repeat === r ? 'font-semibold text-indigo-600' : ''}`}
-                  onClick={() => { p.setRepeat(r); close(); }}
+                  className={`${mi} flex items-center gap-1.5 ${p.repeat.startsWith('custom:') ? 'font-semibold text-indigo-600' : ''}`}
+                  onClick={() => {
+                    setMenu(null);
+                    setCustomRepeatOpen(true);
+                  }}
                 >
-                  {RECURRENCE_LABELS[r]}
+                  <SlidersHorizontal className="w-3.5 h-3.5" /> 自定义
                 </button>
-              ))}
-            {menu === 'repeat' && p.repeat !== 'none' && (
-              <button className={`${mi} text-rose-500 flex items-center gap-1.5`} onClick={() => { p.setRepeat('none'); close(); }}>
-                <X className="w-3.5 h-3.5" /> 清除
-              </button>
+                {p.repeat !== 'none' && (
+                  <button className={`${mi} text-rose-500 flex items-center gap-1.5`} onClick={() => { p.setRepeat('none'); close(); }}>
+                    <X className="w-3.5 h-3.5" /> 清除
+                  </button>
+                )}
+              </>
             )}
           </div>
         </>
+      )}
+
+      {dtPickerTab && (
+        <DateTimePickerModal
+          initialDate={p.remind?.date ?? p.due ?? todayStr}
+          initialTime={p.remind?.time ?? null}
+          initialTab={dtPickerTab}
+          onClose={() => {
+            setDtPickerTab(null);
+            refocus();
+          }}
+          onSave={(date, time) => {
+            p.setDue(date);
+            if (time) {
+              p.setRemind({ date, time, label: mdLabel(date, time) });
+            } else {
+              p.setRemind(null);
+            }
+            setDtPickerTab(null);
+            refocus();
+          }}
+        />
+      )}
+
+      {customRepeatOpen && (
+        <CustomRecurrenceModal
+          initialRule={p.repeat}
+          baseDate={p.remind?.date ?? p.due ?? todayStr}
+          onClose={() => {
+            setCustomRepeatOpen(false);
+            refocus();
+          }}
+          onConfirm={(rule) => {
+            p.setRepeat(rule);
+            setCustomRepeatOpen(false);
+            refocus();
+          }}
+        />
       )}
     </div>
   );

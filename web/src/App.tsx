@@ -30,7 +30,6 @@ import {
 import QRCode from 'qrcode';
 import { apiFetch, downloadBackupJson, getCachedUser, getToken, setCachedUser, setToken } from './api/client.ts';
 import {
-  RECURRENCE_LABELS,
   THEME_OPTIONS,
   localTodayString,
   type ListGroup,
@@ -39,6 +38,7 @@ import {
   type TodoList,
   type User,
 } from './types.ts';
+import { formatRecurrenceCompact } from './utils/recurrence.ts';
 import { AuthView } from './views/AuthView.tsx';
 import { AdminView } from './views/AdminView.tsx';
 import { CalendarTimelineView } from './views/CalendarTimelineView.tsx';
@@ -1282,7 +1282,7 @@ export default function App() {
                               </span>
                             )}
                             {t.recurrence_rule !== 'none' && (
-                              <span className="text-emerald-600 font-medium">🔁 {RECURRENCE_LABELS[t.recurrence_rule]}</span>
+                              <span className="text-emerald-600 font-medium">🔁 {formatRecurrenceCompact(t.recurrence_rule, prefs.startOfWeek)}</span>
                             )}
                             {t.steps.length > 0 && <span>☑️ {doneSteps}/{t.steps.length}</span>}
                             {t.note && <span>📝 备注</span>}

@@ -188,6 +188,8 @@ fun CalendarTimelineScreen(
     var showListMenu by remember { mutableStateOf(false) }
     var showTimeMenu by remember { mutableStateOf(false) }
     var showRepeatMenu by remember { mutableStateOf(false) }
+    var dtPickerTab by remember { mutableStateOf<Int?>(null) }
+    var showCustomRepeat by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     BackHandler(enabled = addBarOpen) {
@@ -230,17 +232,10 @@ fun CalendarTimelineScreen(
     val timedTasks = remember(dayTasks) { dayTasks.filter { !it.dueTime.isNullOrBlank() } }
     val overlapCols = remember(timedTasks) { computeOverlapColumns(timedTasks) }
 
-    val weekStartsOnSunday = remember(startOfWeek) {
-        when (startOfWeek) {
-            "sunday" -> true
-            "monday" -> false
-            else -> java.time.temporal.WeekFields.of(Locale.getDefault()).firstDayOfWeek == java.time.DayOfWeek.SUNDAY
-        }
-    }
-    val weekStart = if (weekStartsOnSunday) {
-        selectedDate.minusDays((selectedDate.dayOfWeek.value % 7).toLong())
-    } else {
-        selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
+    val firstDow = remember(startOfWeek) { com.cloudtodo.util.RecurrenceHelper.resolveStartOfWeek(startOfWeek) }
+    val weekStart = remember(selectedDate, firstDow) {
+        val diff = (selectedDate.dayOfWeek.value - firstDow.value + 7) % 7
+        selectedDate.minusDays(diff.toLong())
     }
     val weekDays = (0L..6L).map { weekStart.plusDays(it) }
 
@@ -919,14 +914,10 @@ fun CalendarTimelineScreen(
                                 modifier = Modifier.background(AppColors.Dialog)
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("选择精确时间", color = AppColors.AccentBlue) },
+                                    text = { Text("选择日期与时间", color = AppColors.AccentBlue) },
                                     onClick = {
                                         showTimeMenu = false
-                                        val initH = newTime?.substringBefore(":")?.toIntOrNull() ?: now.hour
-                                        val initM = newTime?.substringAfter(":")?.toIntOrNull() ?: now.minute
-                                        TimePickerDialog(context, { _, h, min ->
-                                            newTime = String.format(Locale.US, "%02d:%02d", h, min)
-                                        }, initH, initM, true).show()
+                                        dtPickerTab = 1
                                     }
                                 )
                                 DropdownMenuItem(
@@ -936,16 +927,11 @@ fun CalendarTimelineScreen(
                             }
                         }
 
-                        // 日期选择器
+                        // 日期选择器（含时间直达切换）
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clickable {
-                                val parsed = runCatching { LocalDate.parse(newDate) }.getOrNull() ?: selectedDate
-                                DatePickerDialog(context, { _, y, mZero, d ->
-                                    val picked = LocalDate.of(y, mZero + 1, d)
-                                    newDate = picked.toString()
-                                    selectedDate = picked
-                                }, parsed.year, parsed.monthValue - 1, parsed.dayOfMonth).show()
+                                dtPickerTab = 0
                             }.padding(vertical = 4.dp)
                         ) {
                             Icon(Icons.Outlined.CalendarMonth, null, tint = AppColors.AccentBlue, modifier = Modifier.size(18.dp))
@@ -966,7 +952,7 @@ fun CalendarTimelineScreen(
                                 Icon(Icons.Outlined.Repeat, null, tint = if (newRecurrence != "none") AppColors.AccentBlue else AppColors.TextSecondary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(5.dp))
                                 Text(
-                                    text = if (newRecurrence != "none") (CloudThemes.recurrenceLabels[newRecurrence] ?: "重复") else "重复",
+                                    text = com.cloudtodo.util.RecurrenceHelper.formatCompact(newRecurrence, startOfWeek),
                                     fontSize = 13.sp,
                                     color = if (newRecurrence != "none") AppColors.AccentBlue else AppColors.TextSecondary
                                 )
@@ -982,11 +968,51 @@ fun CalendarTimelineScreen(
                                         onClick = { newRecurrence = key; showRepeatMenu = false }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("自定义...", color = AppColors.AccentBlue, fontWeight = FontWeight.Medium) },
+                                    onClick = { showRepeatMenu = false; showCustomRepeat = true }
+                                )
                             }
                         }
                     }
                 }
             }
+        }
+
+        dtPickerTab?.let { tab ->
+            val baseDate = runCatching { LocalDate.parse(newDate) }.getOrNull() ?: selectedDate
+            val baseTime = runCatching {
+                if (!newTime.isNullOrBlank()) LocalTime.parse(newTime) else null
+            }.getOrNull()
+            DateTimePickerDialog(
+                initialDate = baseDate,
+                initialTime = baseTime,
+                initialTab = tab,
+                startOfWeek = startOfWeek,
+                accent = AppColors.AccentBlue,
+                onDismiss = { dtPickerTab = null },
+                onConfirm = { pickedDate, pickedTime ->
+                    newDate = pickedDate.toString()
+                    selectedDate = pickedDate
+                    newTime = pickedTime?.let { String.format(Locale.US, "%02d:%02d", it.hour, it.minute) }
+                    dtPickerTab = null
+                }
+            )
+        }
+
+        if (showCustomRepeat) {
+            val baseDate = runCatching { LocalDate.parse(newDate) }.getOrNull() ?: selectedDate
+            CustomRecurrenceDialog(
+                initialRule = newRecurrence,
+                baseDate = baseDate,
+                startOfWeek = startOfWeek,
+                accent = AppColors.AccentBlue,
+                onDismiss = { showCustomRepeat = false },
+                onConfirm = { rule ->
+                    newRecurrence = rule
+                    showCustomRepeat = false
+                }
+            )
         }
 
         if (dragMode == null && !addBarOpen) {

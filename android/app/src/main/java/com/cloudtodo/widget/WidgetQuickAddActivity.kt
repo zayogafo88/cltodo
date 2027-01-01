@@ -183,10 +183,14 @@ private fun WidgetQuickAddOverlay(
     var dueTime by remember { mutableStateOf<String?>(null) }
     var recurrence by remember { mutableStateOf("none") }
 
+    val generalPrefs by prefs.generalPrefs.collectAsState(initial = com.cloudtodo.data.GeneralPrefs())
+    val startOfWeek = generalPrefs.startOfWeek
     var showListMenu by remember { mutableStateOf(false) }
     var showDueMenu by remember { mutableStateOf(false) }
     var showRemindMenu by remember { mutableStateOf(false) }
     var showRepeatMenu by remember { mutableStateOf(false) }
+    var dtPickerTab by remember { mutableStateOf<Int?>(null) }
+    var showCustomRepeat by remember { mutableStateOf(false) }
 
     val focusRequester = remember { FocusRequester() }
 
@@ -426,12 +430,10 @@ private fun WidgetQuickAddOverlay(
                                 onClick = { dueDate = nextMonday.toString(); showDueMenu = false }
                             )
                             DropdownMenuItem(
-                                text = { Text("选择日期", color = AppColors.TextPrimary) },
+                                text = { Text("选择日期与时间", color = AppColors.TextPrimary) },
                                 onClick = {
                                     showDueMenu = false
-                                    DatePickerDialog(context, { _, y, mZero, d ->
-                                        dueDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                    }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                    dtPickerTab = 0
                                 }
                             )
                             if (dueDate != null) {
@@ -491,13 +493,7 @@ private fun WidgetQuickAddOverlay(
                                 text = { Text("选择日期和时间", color = AppColors.AccentBlue) },
                                 onClick = {
                                     showRemindMenu = false
-                                    DatePickerDialog(context, { _, y, mZero, d ->
-                                        val pickedDate = String.format(Locale.US, "%04d-%02d-%02d", y, mZero + 1, d)
-                                        TimePickerDialog(context, { _, h, min ->
-                                            dueDate = pickedDate
-                                            dueTime = String.format(Locale.US, "%02d:%02d", h, min)
-                                        }, nowTime.hour, (nowTime.minute + 5) % 60, true).show()
-                                    }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                    dtPickerTab = 0
                                 }
                             )
                             if (dueTime != null) {
@@ -523,7 +519,7 @@ private fun WidgetQuickAddOverlay(
                             )
                             Spacer(Modifier.size(6.dp))
                             Text(
-                                text = if (recurrence != "none") (CloudThemes.recurrenceLabels[recurrence] ?: "重复") else "重复",
+                                text = com.cloudtodo.util.RecurrenceHelper.formatCompact(recurrence, startOfWeek),
                                 fontSize = 13.sp,
                                 color = if (recurrence != "none") accent else AppColors.TextSecondary
                             )
@@ -539,10 +535,49 @@ private fun WidgetQuickAddOverlay(
                                     onClick = { recurrence = key; showRepeatMenu = false }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("自定义...", color = accent, fontWeight = FontWeight.Medium) },
+                                onClick = { showRepeatMenu = false; showCustomRepeat = true }
+                            )
                         }
                     }
                 }
             }
+        }
+
+        dtPickerTab?.let { tab ->
+            val baseDate = runCatching { LocalDate.parse(dueDate) }.getOrNull() ?: today
+            val baseTime = runCatching {
+                if (!dueTime.isNullOrBlank()) LocalTime.parse(dueTime) else null
+            }.getOrNull()
+            com.cloudtodo.ui.DateTimePickerDialog(
+                initialDate = baseDate,
+                initialTime = baseTime,
+                initialTab = tab,
+                startOfWeek = startOfWeek,
+                accent = accent,
+                onDismiss = { dtPickerTab = null },
+                onConfirm = { pickedDate, pickedTime ->
+                    dueDate = pickedDate.toString()
+                    dueTime = pickedTime?.let { String.format(Locale.US, "%02d:%02d", it.hour, it.minute) }
+                    dtPickerTab = null
+                }
+            )
+        }
+
+        if (showCustomRepeat) {
+            val baseDate = runCatching { LocalDate.parse(dueDate) }.getOrNull() ?: today
+            com.cloudtodo.ui.CustomRecurrenceDialog(
+                initialRule = recurrence,
+                baseDate = baseDate,
+                startOfWeek = startOfWeek,
+                accent = accent,
+                onDismiss = { showCustomRepeat = false },
+                onConfirm = { rule ->
+                    recurrence = rule
+                    showCustomRepeat = false
+                }
+            )
         }
     }
 }

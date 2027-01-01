@@ -26,6 +26,14 @@ test('Recurrence next due date calculation', () => {
   assert.equal(computeNextDueDate('2026-12-31', 'weekly'), '2027-01-07');
   // Month-end clamping: Jan 31 -> Feb 28 (non-leap 2027)
   assert.equal(computeNextDueDate('2027-01-31', 'monthly'), '2027-02-28');
+  assert.equal(computeNextDueDate('2024-02-29', 'yearly'), '2025-02-28');
+  assert.equal(computeNextDueDate('2027-01-01', 'custom:3:days'), '2027-01-04');
+  assert.equal(computeNextDueDate('2027-01-01', 'custom:2:years'), '2029-01-01');
+  assert.equal(computeNextDueDate('2027-01-31', 'custom:2:months'), '2027-03-31');
+  // 2027-01-01 is Friday (5). Custom weekly Fri+Sat (5,6) -> Saturday 2027-01-02
+  assert.equal(computeNextDueDate('2027-01-01', 'custom:1:weeks:5,6'), '2027-01-02');
+  // From Saturday 2027-01-02 with every 2 weeks Fri+Sat -> Friday 2 weeks later (2027-01-15)
+  assert.equal(computeNextDueDate('2027-01-02', 'custom:2:weeks:5,6'), '2027-01-15');
   assert.equal(computeNextDueDate('2026-12-31', 'none'), null);
 });
 
@@ -54,6 +62,9 @@ test('LWW conflict resolution and sync normalization', () => {
   assert.equal(shouldApplyLww(1200, 1250, 1000, 1300), true);
   // Validation helpers
   assert.equal(normalizeRecurrenceRule('weekly'), 'weekly');
+  assert.equal(normalizeRecurrenceRule('yearly'), 'yearly');
+  assert.equal(normalizeRecurrenceRule('custom:2:weeks:6,5,5'), 'custom:2:weeks:5,6');
+  assert.equal(normalizeRecurrenceRule('custom:3:years'), 'custom:3:years');
   assert.equal(normalizeRecurrenceRule('invalid'), 'none');
   assert.equal(clampDurationMinutes(5), 15);
   assert.equal(clampDurationMinutes(999), 480);

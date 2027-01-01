@@ -3,6 +3,7 @@ import type { AppEnv, RecurrenceRule } from '../types.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { generateId } from '../utils/crypto.ts';
 import { computeNextDueDate, computeReminderAt, todayDateString } from '../utils/recurrence.ts';
+import { normalizeRecurrenceRule } from '../utils/sync.ts';
 
 export const tasksRoutes = new Hono<AppEnv>();
 tasksRoutes.use('*', requireAuth);
@@ -200,7 +201,7 @@ tasksRoutes.post('/', async (c) => {
   const dueDate = body.due_date || null;
   const dueTime = body.due_time || null;
   const reminderAt = computeReminderAt(dueDate, dueTime);
-  const recurrence: RecurrenceRule = body.recurrence_rule ?? 'none';
+  const recurrence: RecurrenceRule = normalizeRecurrenceRule(body.recurrence_rule);
   const myDayDate = body.my_day_date || null;
   const durationMinutes = Number.isFinite(body.duration_minutes) ? Math.max(15, Math.min(480, Number(body.duration_minutes))) : 60;
 
@@ -297,7 +298,7 @@ tasksRoutes.patch('/:id', async (c) => {
       nextDueTime,
       body.duration_minutes !== undefined ? Math.max(15, Math.min(480, Number(body.duration_minutes))) : current.duration_minutes,
       nextReminderAt,
-      body.recurrence_rule ?? current.recurrence_rule,
+      body.recurrence_rule !== undefined ? normalizeRecurrenceRule(body.recurrence_rule) : current.recurrence_rule,
       now,
       taskId
     ),
@@ -337,7 +338,7 @@ tasksRoutes.patch('/:id', async (c) => {
   });
 });
 
-// Toggle complete; auto-spawn next occurrence when completing a recurring task
+// Toggle complete; auto-spawn next occurrence ONLY when completing the latest occurrence of a recurring task
 tasksRoutes.post('/:id/complete', async (c) => {
   const user = c.get('user');
   const taskId = c.req.param('id');
@@ -358,52 +359,74 @@ tasksRoutes.post('/:id/complete', async (c) => {
     .run();
 
   let nextTask: Record<string, unknown> | null = null;
-  const rule = (current.recurrence_rule as RecurrenceRule) ?? 'none';
+  const rule = normalizeRecurrenceRule(current.recurrence_rule);
 
   if (targetCompleted && !current.is_completed && rule !== 'none') {
-    const nextDueDate = computeNextDueDate((current.due_date as string | null) ?? null, rule);
-    const dueTime = (current.due_time as string | null) ?? null;
-    const nextReminderAt = computeReminderAt(nextDueDate, dueTime);
-    const nextId = generateId();
+    const currentDueDate = (current.due_date as string | null) ?? null;
+    const nextDueDate = computeNextDueDate(currentDueDate, rule);
 
-    const { results: origSteps } = await c.env.DB.prepare(
-      `SELECT title, sort_order FROM task_steps WHERE task_id = ?1 AND deleted_at IS NULL ORDER BY sort_order ASC`
-    )
-      .bind(taskId)
-      .all<{ title: string; sort_order: number }>();
-
-    const stmts = [
-      c.env.DB.prepare(
-        `INSERT INTO tasks (id, list_id, creator_id, title, note, is_completed, is_important, my_day_date, due_date, due_time, duration_minutes, reminder_at, recurrence_rule, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, NULL, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)`
-      ).bind(
-        nextId,
-        current.list_id,
-        current.creator_id,
-        current.title,
-        current.note,
-        current.is_important,
-        nextDueDate,
-        dueTime,
-        current.duration_minutes ?? 60,
-        nextReminderAt,
-        rule,
-        current.sort_order ?? 0,
-        now
-      ),
-    ];
-
-    for (const st of origSteps) {
-      stmts.push(
-        c.env.DB.prepare(
-          `INSERT INTO task_steps (id, task_id, title, is_completed, sort_order, created_at, updated_at)
-           VALUES (?1, ?2, ?3, 0, ?4, ?5, ?5)`
-        ).bind(generateId(), nextId, st.title, st.sort_order, now)
-      );
+    // Only spawn if this task is the latest occurrence in the series (no later/existing sibling)
+    let hasLaterSibling = false;
+    if (nextDueDate) {
+      const sibling = await c.env.DB.prepare(
+        `SELECT id FROM tasks
+         WHERE list_id = ?1 AND title = ?2 AND recurrence_rule = ?3 AND id != ?4 AND deleted_at IS NULL
+           AND (
+             due_date = ?5
+             OR (?6 IS NOT NULL AND due_date IS NOT NULL AND due_date > ?6)
+             OR (?6 IS NULL AND is_completed = 0 AND due_date IS NOT NULL)
+           )
+         LIMIT 1`
+      )
+        .bind(current.list_id, current.title, rule, taskId, nextDueDate, currentDueDate)
+        .first<{ id: string }>();
+      hasLaterSibling = Boolean(sibling);
     }
 
-    await c.env.DB.batch(stmts);
-    nextTask = await c.env.DB.prepare(`SELECT * FROM tasks WHERE id = ?1`).bind(nextId).first();
+    if (nextDueDate && !hasLaterSibling) {
+      const dueTime = (current.due_time as string | null) ?? null;
+      const nextReminderAt = computeReminderAt(nextDueDate, dueTime);
+      const nextId = generateId();
+
+      const { results: origSteps } = await c.env.DB.prepare(
+        `SELECT title, sort_order FROM task_steps WHERE task_id = ?1 AND deleted_at IS NULL ORDER BY sort_order ASC`
+      )
+        .bind(taskId)
+        .all<{ title: string; sort_order: number }>();
+
+      const stmts = [
+        c.env.DB.prepare(
+          `INSERT INTO tasks (id, list_id, creator_id, title, note, is_completed, is_important, my_day_date, due_date, due_time, duration_minutes, reminder_at, recurrence_rule, sort_order, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, NULL, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)`
+        ).bind(
+          nextId,
+          current.list_id,
+          current.creator_id,
+          current.title,
+          current.note,
+          current.is_important,
+          nextDueDate,
+          dueTime,
+          current.duration_minutes ?? 60,
+          nextReminderAt,
+          rule,
+          current.sort_order ?? 0,
+          now
+        ),
+      ];
+
+      for (const st of origSteps) {
+        stmts.push(
+          c.env.DB.prepare(
+            `INSERT INTO task_steps (id, task_id, title, is_completed, sort_order, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5, ?5)`
+          ).bind(generateId(), nextId, st.title, st.sort_order, now)
+        );
+      }
+
+      await c.env.DB.batch(stmts);
+      nextTask = await c.env.DB.prepare(`SELECT * FROM tasks WHERE id = ?1`).bind(nextId).first();
+    }
   }
 
   return c.json({ ok: true, is_completed: targetCompleted ? 1 : 0, nextTask });

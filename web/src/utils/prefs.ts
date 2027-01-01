@@ -1,6 +1,25 @@
 import { useEffect, useState } from 'react';
 
-export type StartOfWeek = 'system' | 'monday' | 'sunday';
+export type StartOfWeek =
+  | 'system'
+  | 'sunday'
+  | 'monday'
+  | 'tuesday'
+  | 'wednesday'
+  | 'thursday'
+  | 'friday'
+  | 'saturday';
+
+export const START_OF_WEEK_OPTIONS: Array<[StartOfWeek, string]> = [
+  ['system', '系统默认'],
+  ['sunday', '周日'],
+  ['monday', '周一'],
+  ['tuesday', '星期二'],
+  ['wednesday', '星期三'],
+  ['thursday', '星期四'],
+  ['friday', '星期五'],
+  ['saturday', '周六'],
+];
 
 export interface GeneralPrefs {
   addTaskAtTop: boolean;
@@ -50,16 +69,36 @@ export function usePrefs(): GeneralPrefs {
   return p;
 }
 
-/** 0 = Sunday, 1 = Monday */
-export function weekStartDay(p: StartOfWeek): 0 | 1 {
-  if (p === 'sunday') return 0;
-  if (p === 'monday') return 1;
-  try {
-    const loc = new Intl.Locale(navigator.language) as Intl.Locale & { weekInfo?: { firstDay: number } };
-    return loc.weekInfo?.firstDay === 7 ? 0 : 1;
-  } catch {
-    return 1;
+/** 0 = Sunday, 1 = Monday, ..., 6 = Saturday */
+export function weekStartDay(p: StartOfWeek): number {
+  switch (p) {
+    case 'sunday': return 0;
+    case 'monday': return 1;
+    case 'tuesday': return 2;
+    case 'wednesday': return 3;
+    case 'thursday': return 4;
+    case 'friday': return 5;
+    case 'saturday': return 6;
+    default: {
+      try {
+        const loc = new Intl.Locale(navigator.language) as Intl.Locale & { weekInfo?: { firstDay: number } };
+        const first = loc.weekInfo?.firstDay;
+        if (typeof first === 'number' && first >= 1 && first <= 7) {
+          return first === 7 ? 0 : first;
+        }
+        return 1;
+      } catch {
+        return 1;
+      }
+    }
   }
+}
+
+const WEEKDAY_SINGLE = ['日', '一', '二', '三', '四', '五', '六'];
+
+export function orderedWeekdayHeaders(p: StartOfWeek): string[] {
+  const start = weekStartDay(p);
+  return Array.from({ length: 7 }, (_, i) => WEEKDAY_SINGLE[(start + i) % 7]);
 }
 
 // ---- per-list sort ----

@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { setPref, usePrefs, type GeneralPrefs, type StartOfWeek } from '../utils/prefs.ts';
+import { START_OF_WEEK_OPTIONS, setPref, usePrefs, type GeneralPrefs, type StartOfWeek } from '../utils/prefs.ts';
 
 type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -95,17 +95,19 @@ export function SettingsModal({ onClose, themeMode, setThemeMode, fontSize, setF
                 onChange={(v) => setPref('removeDateFromTitle', v)}
               />
             </div>
-            <div className="px-4 py-3 space-y-2">
+            <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="text-sm text-slate-800">一周的开始</div>
-              <Seg<StartOfWeek>
+              <select
                 value={p.startOfWeek}
-                options={[
-                  ['system', '跟随系统'],
-                  ['monday', '周一'],
-                  ['sunday', '周日'],
-                ]}
-                onChange={(v) => setPref('startOfWeek', v)}
-              />
+                onChange={(e) => setPref('startOfWeek', e.target.value as StartOfWeek)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500"
+              >
+                {START_OF_WEEK_OPTIONS.map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </section>

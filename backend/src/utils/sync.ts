@@ -1,10 +1,28 @@
 import type { RecurrenceRule } from '../types.ts';
 
-const VALID_RECURRENCE = new Set<RecurrenceRule>(['none', 'daily', 'weekdays', 'weekly', 'monthly']);
+const STANDARD_RECURRENCE = new Set<string>(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly']);
+const CUSTOM_RECURRENCE_RE = /^custom:(\d{1,3}):(days|weeks|months|years)(?::([1-7](?:,[1-7])*))?$/;
 
 export function normalizeRecurrenceRule(rule: unknown): RecurrenceRule {
-  if (typeof rule === 'string' && VALID_RECURRENCE.has(rule as RecurrenceRule)) {
-    return rule as RecurrenceRule;
+  if (typeof rule !== 'string') return 'none';
+  const trimmed = rule.trim();
+  if (STANDARD_RECURRENCE.has(trimmed)) {
+    return trimmed as RecurrenceRule;
+  }
+  const m = CUSTOM_RECURRENCE_RE.exec(trimmed);
+  if (m) {
+    const interval = Math.max(1, Math.min(999, Number(m[1])));
+    const unit = m[2];
+    const daysRaw = m[3];
+    if (unit === 'weeks' && daysRaw) {
+      const uniqueDays = Array.from(new Set(daysRaw.split(',').map(Number).filter((d) => d >= 1 && d <= 7))).sort(
+        (a, b) => a - b
+      );
+      if (uniqueDays.length > 0) {
+        return `custom:${interval}:weeks:${uniqueDays.join(',')}` as RecurrenceRule;
+      }
+    }
+    return `custom:${interval}:${unit}` as RecurrenceRule;
   }
   return 'none';
 }
