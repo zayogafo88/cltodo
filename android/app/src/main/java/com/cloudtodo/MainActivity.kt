@@ -687,7 +687,7 @@ private fun CloudToDoRoot(
             // Local recurrence spawn: only the latest date occurrence may spawn the next task
             if (next && !task.isCompleted && task.recurrenceRule != "none") {
                 val nextDueDate = RecurrenceHelper.computeNextDueDate(task.dueDate, task.recurrenceRule)
-                val currentTasks = db.taskDao().getAllNow()
+                val currentTasks = db.taskDao().getAllSnapshot()
                 if (RecurrenceHelper.shouldSpawnNextRecurrence(task, currentTasks, nextDueDate)) {
                     val nextId = UUID.randomUUID().toString()
                     val copiedSteps = task.parseSteps().map {

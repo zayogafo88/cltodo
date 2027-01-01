@@ -95,7 +95,7 @@ fun DateTimePickerDialog(
                 // Top Tabs: 日期 | 时间
                 TabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = AppColors.SurfaceAlt,
+                    containerColor = AppColors.SurfaceElevated,
                     contentColor = AppColors.TextPrimary,
                     indicator = { tabPositions ->
                         TabRowDefaults.SecondaryIndicator(
@@ -294,13 +294,13 @@ fun DateTimePickerDialog(
                         TimePicker(
                             state = timePickerState,
                             colors = TimePickerDefaults.colors(
-                                clockDialColor = AppColors.SurfaceAlt,
+                                clockDialColor = AppColors.SurfaceElevated,
                                 selectorColor = accent,
                                 containerColor = AppColors.Dialog,
                                 clockDialSelectedContentColor = Color.White,
                                 clockDialUnselectedContentColor = AppColors.TextPrimary,
                                 timeSelectorSelectedContainerColor = accent.copy(alpha = 0.2f),
-                                timeSelectorUnselectedContainerColor = AppColors.SurfaceAlt,
+                                timeSelectorUnselectedContainerColor = AppColors.SurfaceElevated,
                                 timeSelectorSelectedContentColor = accent,
                                 timeSelectorUnselectedContentColor = AppColors.TextPrimary
                             )

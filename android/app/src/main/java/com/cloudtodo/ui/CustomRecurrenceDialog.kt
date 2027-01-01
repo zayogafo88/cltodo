@@ -139,7 +139,7 @@ fun CustomRecurrenceDialog(
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = AppColors.SurfaceAlt,
+                            color = AppColors.SurfaceElevated,
                             modifier = Modifier.clickable { unitMenuExpanded = true }
                         ) {
                             Row(

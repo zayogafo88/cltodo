@@ -552,7 +552,7 @@ class CompleteTaskWidgetAction : ActionCallback {
         // Local recurrence spawn: only the latest date occurrence may spawn the next task
         if (nextCompleted && !task.isCompleted && task.recurrenceRule != "none") {
             val nextDueDate = com.cloudtodo.util.RecurrenceHelper.computeNextDueDate(task.dueDate, task.recurrenceRule)
-            val currentTasks = db.taskDao().getAllNow()
+            val currentTasks = db.taskDao().getAllSnapshot()
             if (com.cloudtodo.util.RecurrenceHelper.shouldSpawnNextRecurrence(task, currentTasks, nextDueDate)) {
                 val nextId = java.util.UUID.randomUUID().toString()
                 val today = java.time.LocalDate.now().toString()
