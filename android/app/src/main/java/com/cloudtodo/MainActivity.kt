@@ -319,6 +319,7 @@ private fun CloudToDoRoot(
     var timelineOriginListId by remember { mutableStateOf<String?>(null) }
     var timelineUndo by remember { mutableStateOf<Triple<TaskEntity, String, String>?>(null) } // task, prevTime, newTime
     var qrMode by remember { mutableStateOf("server") } // "server" | "join"
+    var showServerQrDialog by remember { mutableStateOf(false) }
 
     val listNameById = remember(lists) { lists.associate { it.id to it.name } }
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -541,18 +542,20 @@ private fun CloudToDoRoot(
     fun launchServerQr() {
         qrMode = "server"
         qrLauncher.launch(ScanOptions().apply {
+            setCaptureActivity(PortraitCaptureActivity::class.java)
             setPrompt("扫描网页端齿轮菜单中的「手机 App 扫码连接」二维码")
             setBeepEnabled(true)
-            setOrientationLocked(false)
+            setOrientationLocked(true)
         })
     }
 
     fun launchJoinQr() {
         qrMode = "join"
         qrLauncher.launch(ScanOptions().apply {
+            setCaptureActivity(PortraitCaptureActivity::class.java)
             setPrompt("扫描好友「共享清单」二维码直接加入")
             setBeepEnabled(true)
-            setOrientationLocked(false)
+            setOrientationLocked(true)
         })
     }
 
@@ -816,7 +819,7 @@ private fun CloudToDoRoot(
                                 syncFromCloud(activeToken, normalized)
                             }
                         },
-                        onScanServerQr = ::launchServerQr,
+                        onScanServerQr = { showServerQrDialog = true },
                         onSyncNow = {
                             syncFromCloud(activeToken, savedServerUrl, minIntervalMs = 0L, force = true, notifyResult = true)
                         },
@@ -1334,7 +1337,7 @@ private fun CloudToDoRoot(
                         onRenameGroup = { g -> renameGroupTarget = g },
                         onUngroupAndDelete = { g -> ungroupConfirmTarget = g },
                         onJoinSharedList = { showJoinDialog = true },
-                        onScanToJoin = ::launchJoinQr
+                        onScanToJoin = { showServerQrDialog = true }
                     )
                 }
             }
@@ -1653,6 +1656,16 @@ private fun CloudToDoRoot(
                     Text("取消", color = AppColors.TextSecondary)
                 }
             }
+        )
+    }
+
+    if (showServerQrDialog) {
+        ServerQrDialog(
+            serverUrl = savedServerUrl,
+            onDismiss = { showServerQrDialog = false },
+            onScanJoinQr = ::launchJoinQr,
+            onScanServerQr = ::launchServerQr,
+            onToast = ::toast
         )
     }
 

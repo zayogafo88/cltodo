@@ -200,17 +200,47 @@ export default function App() {
     onToast: showToast,
   });
 
-  // Handle ?join=XXXXXX deep link
+  // Capture ?join=XXXXXX deep link immediately (even before login)
   useEffect(() => {
-    if (!user) return;
     const params = new URLSearchParams(window.location.search);
-    const code = params.get('join');
+    const code = params.get('join')?.trim().toUpperCase();
     if (code) {
-      setJoinCode(code.toUpperCase());
-      setJoinOpen(true);
+      sessionStorage.setItem('ctd_pending_join_code', code);
       window.history.replaceState({}, '', window.location.pathname);
+      if (!getToken() || guestMode) {
+        setShowGuestAuth(true);
+        showToast(`请先登录后自动加入共享清单（${code}）`);
+      }
     }
-  }, [user]);
+  }, [guestMode, showToast]);
+
+  // Auto-join pending shared list once a real logged-in session is ready
+  useEffect(() => {
+    if (!user || guestMode || !getToken()) return;
+    const pendingCode = sessionStorage.getItem('ctd_pending_join_code')?.trim().toUpperCase();
+    if (!pendingCode) return;
+    if (!navigator.onLine) {
+      setJoinCode(pendingCode);
+      setJoinOpen(true);
+      showToast('当前离线，联网后可加入共享清单');
+      return;
+    }
+    sessionStorage.removeItem('ctd_pending_join_code');
+    apiFetch<{ list: TodoList }>('/api/v1/lists/join', {
+      method: 'POST',
+      body: JSON.stringify({ code: pendingCode }),
+    })
+      .then(async (res) => {
+        await store.syncNow({ force: true });
+        setMode({ type: 'list', id: res.list.id });
+        showToast(`已自动加入共享清单「${res.list.name}」`);
+      })
+      .catch((err) => {
+        setJoinCode(pendingCode);
+        setJoinOpen(true);
+        showToast(err instanceof Error ? err.message : '加入共享清单失败');
+      });
+  }, [user, guestMode, store, showToast]);
 
   const todayStr = localTodayString();
 
@@ -555,6 +585,15 @@ export default function App() {
 
   async function handleJoinSharedList(e: React.FormEvent) {
     e.preventDefault();
+    const cleanCode = joinCode.trim().toUpperCase();
+    if (!cleanCode) return;
+    if (!user || guestMode || !getToken()) {
+      sessionStorage.setItem('ctd_pending_join_code', cleanCode);
+      setJoinOpen(false);
+      setShowGuestAuth(true);
+      showToast(`请先登录后自动加入共享清单（${cleanCode}）`);
+      return;
+    }
     if (!navigator.onLine) {
       showToast('加入共享清单需要联网');
       return;
@@ -562,7 +601,7 @@ export default function App() {
     try {
       const res = await apiFetch<{ list: TodoList }>('/api/v1/lists/join', {
         method: 'POST',
-        body: JSON.stringify({ code: joinCode }),
+        body: JSON.stringify({ code: cleanCode }),
       });
       setJoinOpen(false);
       setJoinCode('');

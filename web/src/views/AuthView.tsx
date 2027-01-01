@@ -112,6 +112,16 @@ export function AuthView({ onAuthed, onUseOffline, onCancel }: Props) {
           )}
         </div>
 
+        {(() => {
+          const pendingJoin = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('ctd_pending_join_code') : null;
+          if (!pendingJoin) return null;
+          return (
+            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-700 font-medium text-center">
+              请先登录，登录成功后将自动加入共享清单（<span className="font-mono font-bold">{pendingJoin}</span>）
+            </div>
+          );
+        })()}
+
         <form onSubmit={handleSubmit} className="space-y-3">
           {tab === 'setup' && (
             <>
