@@ -304,6 +304,7 @@ private fun CloudToDoRoot(
     var reLoginPassword by remember { mutableStateOf("") }
     var reLoginLoading by remember { mutableStateOf(false) }
     var reLoginError by remember { mutableStateOf<String?>(null) }
+    var confirmForceLogoutCount by remember { mutableStateOf(0) }
     var promptedNotifOnce by remember { mutableStateOf(false) }
 
     var showNewListDialog by remember { mutableStateOf(false) }
@@ -476,6 +477,7 @@ private fun CloudToDoRoot(
                         syncFromCloud(tk, savedServerUrl, minIntervalMs = SyncManager.RESUME_COOLDOWN_MS)
                     }
                 }
+                Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
                     SyncManager.flushIfDirty(context)
                 }
@@ -786,6 +788,7 @@ private fun CloudToDoRoot(
                         themeMode = themeMode,
                         generalPrefs = generalPrefs,
                         isSyncing = isSyncing,
+                        pendingCount = pendingCount,
                         isGuest = isGuest,
                         onLoginClick = {
                             showSettings = false
@@ -817,6 +820,22 @@ private fun CloudToDoRoot(
                         onRequestNotificationPermission = ::requestNotificationPermissionOrOpenSettings,
                         onLogout = {
                             scope.launch {
+                                val hasPendingBefore = db.pendingOpDao().getAll().isNotEmpty()
+                                if (hasPendingBefore && activeToken.isNotBlank()) {
+                                    toast("退出前正在同步本地修改...")
+                                    SyncManager.syncAll(
+                                        context = context,
+                                        serverUrl = savedServerUrl,
+                                        token = activeToken,
+                                        today = today,
+                                        force = true
+                                    )
+                                }
+                                val remaining = db.pendingOpDao().getAll().size
+                                if (remaining > 0) {
+                                    confirmForceLogoutCount = remaining
+                                    return@launch
+                                }
                                 SyncManager.clearAuthExpired()
                                 prefs.saveSyncCursor(0L)
                                 prefs.saveSession(null)
@@ -1950,6 +1969,46 @@ private fun CloudToDoRoot(
             dismissButton = {
                 TextButton(enabled = !reLoginLoading, onClick = { showReLoginDialog = false }) {
                     Text("稍后再说", color = AppColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (confirmForceLogoutCount > 0) {
+        AlertDialog(
+            onDismissRequest = { confirmForceLogoutCount = 0 },
+            containerColor = AppColors.Dialog,
+            title = { Text("仍有未同步的修改", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "当前处于离线状态或同步失败，仍有 $confirmForceLogoutCount 条本地修改未上传到云端。强制退出将丢弃这些本地记录，确定继续吗？",
+                    color = AppColors.TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForceLogoutCount = 0
+                    scope.launch {
+                        SyncManager.clearAuthExpired()
+                        prefs.saveSyncCursor(0L)
+                        prefs.saveSession(null)
+                        db.pendingOpDao().clearAll()
+                        db.listDao().clearAll()
+                        db.listGroupDao().clearAll()
+                        db.taskDao().clearAll()
+                        MyDayWidget.refreshAll(context)
+                        showSettings = false
+                        destination = null
+                        selectedTaskId = null
+                    }
+                }) {
+                    Text("仍要退出", color = AppColors.Danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmForceLogoutCount = 0 }) {
+                    Text("保留数据", color = AppColors.TextSecondary)
                 }
             }
         )

@@ -82,6 +82,7 @@ fun SettingsScreen(
     themeMode: String,
     generalPrefs: GeneralPrefs,
     isSyncing: Boolean,
+    pendingCount: Int = 0,
     isGuest: Boolean = false,
     onLoginClick: () -> Unit = {},
     onBack: () -> Unit,
@@ -558,7 +559,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "CloudToDo Android · v3.1.1",
+                text = "CloudToDo Android · v3.1.2",
                 fontSize = 12.sp,
                 color = AppColors.TextMuted,
                 modifier = Modifier
@@ -623,12 +624,21 @@ fun SettingsScreen(
             onDismissRequest = { confirmLogout = false },
             containerColor = AppColors.Dialog,
             title = { Text("退出登录？", color = AppColors.TextPrimary) },
-            text = { Text("退出后会清除本地离线缓存，下次登录将重新从云端同步。", color = AppColors.TextSecondary) },
+            text = {
+                Text(
+                    text = if (pendingCount > 0) {
+                        "退出前将先自动同步本地 $pendingCount 条未上传修改；同步完成后清除本地离线缓存。"
+                    } else {
+                        "退出后会清除本地离线缓存，下次登录将重新从云端同步。"
+                    },
+                    color = AppColors.TextSecondary
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false
                     onLogout()
-                }) { Text("确认退出", color = AppColors.Danger, fontWeight = FontWeight.SemiBold) }
+                }) { Text(if (pendingCount > 0) "同步并退出" else "确认退出", color = AppColors.Danger, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmLogout = false }) {
